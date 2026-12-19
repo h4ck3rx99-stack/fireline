@@ -375,6 +375,34 @@ def test_no_python_loop_over_cells():
     assert t_big < t_small * 4 + 0.02
 
 
+def test_hook_returning_none_is_tolerated():
+    g = lit("flat")
+
+    def inplace(t, grid, w):
+        if t == 0:
+            grid.state[32, 33] = CellState.SUPPRESSED
+        return None
+
+    states = run(g, calm(5), 3, seed=0, hooks=inplace)
+    assert states[1][32, 33] == SUPPRESSED
+    assert states[-1][32, 33] == SUPPRESSED
+
+
+def test_ignition_prob_weight_is_off_by_default():
+    w = calm(10)
+    g1 = lit("flat")
+    g1.ignition_prob[:] = 0.1
+    g2 = lit("flat")
+    g2.ignition_prob[:] = 0.9
+    a = run(g1, w, 10, seed=0)
+    b = run(g2, w, 10, seed=0)
+    assert all((x == y).all() for x, y in zip(a, b))       # pure physics ignores ignition_prob
+    c = run(g1, w, 10, seed=0, params={"ignition_prob_weight": 1.0})
+    d = run(g2, w, 10, seed=0, params={"ignition_prob_weight": 1.0})
+    assert any((x != y).any() for x, y in zip(c, d))       # opt-in risk weighting changes spread
+    assert burned_mask(c).sum() < burned_mask(d).sum()
+
+
 def test_reload_params_reads_yaml(tmp_path):
     p = tmp_path / "physics.yaml"
     p.write_text("params:\n  p_h: 0.33\n  spotting:\n    enabled: true\n", encoding="utf-8")

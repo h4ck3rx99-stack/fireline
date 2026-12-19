@@ -342,8 +342,9 @@ def run(grid: GridState, weather_series: WeatherSeries, n_steps: int, seed: int,
         params: dict[str, float] | None = None) -> list[np.ndarray]:
     """Run n_steps of the sim; returns the state array after each step, len n_steps + 1.
 
-    `hooks` run BEFORE spread each step (units, firebreaks, ...) and may mutate + must
-    return the grid. A weather series shorter than n_steps repeats its last entry.
+    `hooks` run BEFORE spread each step (units, firebreaks, ...) and receive the 0-based step
+    index `t`; they may mutate the grid or return a new one (returning None is tolerated).
+    A weather series shorter than n_steps repeats its last entry.
     """
     weather = list(weather_series)
     if not weather:
@@ -364,7 +365,8 @@ def run(grid: GridState, weather_series: WeatherSeries, n_steps: int, seed: int,
     for t in range(n_steps):
         w = weather[t if t <= last else last]
         for h in hook_list:
-            g = h(t, g, w)
+            out = h(t, g, w)
+            g = g if out is None else out      # tolerate in-place hooks that forget to return
         g = step(g, w, rng, params)
         states.append(np.array(g.state, dtype=np.int8, copy=True))
     return states
