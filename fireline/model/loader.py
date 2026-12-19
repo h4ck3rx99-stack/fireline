@@ -43,6 +43,11 @@ DAILY_CSV = PROCESSED / "daily_weather.csv"
 WIDE_TERRAIN_NPZ = Path("data/raw/wide/wide_terrain.npz")
 
 
+# Detection-centre label variants. `cell` (default) is the 100 m cell containing
+# the FIRMS centre; `3x3` dilates by one cell; `375m` is the old 4-cell footprint.
+LABEL_MODES: dict[str, int] = {"cell": 0, "3x3": 1, "375m": 4}
+
+
 @dataclass
 class FeatureBundle:
     df: pd.DataFrame
@@ -50,6 +55,7 @@ class FeatureBundle:
     block_size: int          # spatial CV block edge in cells (80 = 8 km wide box, 16 = stand-in)
     fires: pd.DataFrame | None = None
     note: str = ""
+    label_mode: str = "cell"
 
 
 # ---------------------------------------------------------------- helpers
@@ -63,10 +69,12 @@ def _ensure_features(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def _labels_from_wide_fires(df: pd.DataFrame, fires: pd.DataFrame, buffer_cells: int = 4) -> pd.Series:
-    """Label = cell within FIRMS 375 m footprint (~4 cells) of a cleaned wide detection.
+def _labels_from_wide_fires(df: pd.DataFrame, fires: pd.DataFrame, buffer_cells: int = 0) -> pd.Series:
+    """Label a cell if a cleaned wide detection falls within `buffer_cells` of it.
 
-    Uses ``wide_row``/``wide_col`` from the canonical fires table (emitted by fireline.data).
+    buffer_cells=0 -> the 100 m cell containing the detection centre (default);
+    1 -> 3x3 dilation; 4 -> the old 375 m footprint. Uses ``wide_row``/``wide_col``
+    from the canonical fires table (emitted by fireline.data).
     """
     nr = int(df["row"].max()) + 1
     nc = int(df["col"].max()) + 1
@@ -120,16 +128,19 @@ def load_fires(seed: int = 0, *, grid: GridState | None = None) -> tuple[pd.Data
 
 
 # ---------------------------------------------------------------- spatial features
-@lru_cache(maxsize=2)
-def load_training_features(seed: int = 0) -> FeatureBundle:
+@lru_cache(maxsize=6)
+def load_training_features(seed: int = 0, label_mode: str = "cell") -> FeatureBundle:
     """Wide-box feature table with a binary `label`; real data first, testworld fallback.
 
     The real table is built from the ~1 M-cell wide raster by
     ``fireline.data.features.load_wide_features``. The supervised label is rebuilt
-    here from ALL cleaned FIRMS detections using their wide indices and the 375 m
-    footprint (4 x 100 m cells); the data agent's own exact-cell label is ignored
-    so the buffering rule is owned by the model, not by the data loader.
+    here from ALL cleaned FIRMS detections using their wide indices. `label_mode`
+    selects the detection-centre cell (default), a 3x3 dilation, or the old 375 m
+    footprint; the data agent's own label is ignored so this rule is owned by the
+    model, not by the data loader.
     """
+    if label_mode not in LABEL_MODES:
+        raise ValueError(f"unknown label_mode {label_mode!r}; choose from {list(LABEL_MODES)}")
     fires, fsource = load_fires(seed)
     df: pd.DataFrame | None = None
     source = ""
@@ -157,12 +168,18 @@ def load_training_features(seed: int = 0) -> FeatureBundle:
 
     if df is not None:
         df = _ensure_features(df)
+        buffer_cells = LABEL_MODES[label_mode]
         if wide_fires is not None:
-            df["label"] = _labels_from_wide_fires(df, wide_fires).to_numpy(dtype=np.int8)
-        elif "label" not in df.columns or int(df["label"].sum()) == 0:
-            df["label"] = _labels_from_wide_fires(df, fires).to_numpy(dtype=np.int8)
+            df["label"] = _labels_from_wide_fires(
+                df, wide_fires, buffer_cells=buffer_cells).to_numpy(dtype=np.int8)
+        elif label_mode != "cell" and "label" in df.columns:
+            # Rebuild the default exact-cell label from the table's row/col if the
+            # wide indices are unavailable but detections are still present.
+            df["label"] = _labels_from_wide_fires(
+                df, fires, buffer_cells=buffer_cells).to_numpy(dtype=np.int8)
         df["label"] = df["label"].astype(np.int8).clip(0, 1)
-        note = (note + f" | fires={len(fires)} ({fsource})").strip(" |")
+        note = (note + f" | fires={len(fires)} ({fsource}) "
+                       f"label={label_mode} positives={int(df['label'].sum())}").strip(" |")
     else:
         from fireline.testworld import make_features, make_fires, make_grid
 
@@ -173,7 +190,8 @@ def load_training_features(seed: int = 0) -> FeatureBundle:
         note = (note + " | using fireline.testworld.make_features/make_fires").strip(" |")
 
     block = 80 if source.startswith("wide") else 16
-    return FeatureBundle(df=df, source=source, block_size=block, fires=fires, note=note)
+    return FeatureBundle(df=df, source=source, block_size=block, fires=fires,
+                         note=note, label_mode=label_mode)
 
 
 # ---------------------------------------------------------------- grid -> feature frame

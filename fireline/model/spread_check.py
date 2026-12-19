@@ -18,7 +18,12 @@ import pandas as pd
 from fireline.contracts import CellState
 from fireline.model.apply import load_real_grid, load_real_weather_series
 from fireline.model.loader import FIRES_CSV, load_fires
-from fireline.model.spread import load_run_fn
+from fireline.model.spread import fallback_run, load_run_fn
+
+try:  # ROS-tuned physics engine landed in main; report it alongside the fallback.
+    from fireline.sim.engine import run as real_sim_run
+except Exception:  # pragma: no cover - keeps the module importable before it lands
+    real_sim_run = None
 
 REPORT = Path("runs/model_report/spread_check.json")
 BUFFER_CELLS = 4          # 375 m footprint / 100 m cell, rounded up
@@ -75,7 +80,8 @@ def _buffer(cells: list[tuple[int, int]], shape: tuple[int, int]) -> np.ndarray:
     return m
 
 
-def evaluate_cluster(cluster: dict[str, Any], seed: int = 0) -> dict[str, Any]:
+def evaluate_cluster(cluster: dict[str, Any], seed: int = 0,
+                     run_fn: Any = None, sim_source: str | None = None) -> dict[str, Any]:
     grid = load_real_grid()
     weather = load_real_weather_series(cluster["start_utc"], N_STEPS)
     g = grid.copy()
@@ -86,7 +92,10 @@ def evaluate_cluster(cluster: dict[str, Any], seed: int = 0) -> dict[str, Any]:
         g.state[r, c] = CellState.BURNING
         g.burn_steps_left[r, c] = 3
 
-    run_fn, source = load_run_fn()
+    if run_fn is None:
+        run_fn, source = load_run_fn()
+    else:
+        source = sim_source or getattr(run_fn, "__module__", "injected")
     try:
         states = run_fn(g, weather, N_STEPS, seed=seed)
     except TypeError:
@@ -102,28 +111,55 @@ def evaluate_cluster(cluster: dict[str, Any], seed: int = 0) -> dict[str, Any]:
 
 
 def run_spread_check(*, radius_cells: int = RADIUS_CELLS,
-                     max_clusters: int = MAX_CLUSTERS) -> dict[str, Any]:
+                     max_clusters: int = MAX_CLUSTERS,
+                     out_path: Path | None = None) -> dict[str, Any]:
     fires, fsource = load_fires()
     clusters = find_multiday_clusters(fires, radius_cells=radius_cells)
-    results = [evaluate_cluster(c) for c in clusters[:max_clusters]]
+    sims: dict[str, Any] = {"model.fallback_ca": fallback_run}
+    if real_sim_run is not None:
+        sims["fireline.sim.engine"] = real_sim_run
+    else:
+        chosen, chosen_name = load_run_fn()
+        sims[chosen_name] = chosen
+
+    results: list[dict[str, Any]] = []
+    by_sim: dict[str, dict[str, Any]] = {}
+    for name, fn in sims.items():
+        scores = [evaluate_cluster(c, run_fn=fn, sim_source=name)
+                  for c in clusters[:max_clusters]]
+        by_sim[name] = {
+            "n": len(scores),
+            "mean_iou": round(float(np.mean([s["iou"] for s in scores])), 4) if scores else None,
+            "mean_hit_rate": round(float(np.mean([s["hit_rate"] for s in scores])), 4) if scores else None,
+        }
+        for s in scores:
+            results.append({k: s[k] for k in ("day1", "day2", "start_utc", "day1_cell",
+                                              "day2_cell", "sim_source", "iou", "hit_rate",
+                                              "sim_burned_cells", "observed_cells")})
+
+    primary = "fireline.sim.engine" if "fireline.sim.engine" in by_sim else next(iter(by_sim))
     summary = {
         "fires_source": fsource, "in_grid_detections": int(fires["in_grid"].sum()),
         "total_detections": int(len(fires)), "association_radius_cells": radius_cells,
         "buffer_cells": BUFFER_CELLS, "sim_steps": N_STEPS,
-        "n_clusters_found": len(clusters), "n_clusters_evaluated": len(results),
-        "mean_iou": round(float(np.mean([r["iou"] for r in results])), 4) if results else None,
-        "mean_hit_rate": round(float(np.mean([r["hit_rate"] for r in results])), 4) if results else None,
-        "sim_sources": sorted({r["sim_source"] for r in results}),
-        "clusters": results,
+        "n_clusters_found": len(clusters), "n_clusters_evaluated": min(max_clusters, len(clusters)),
+        "primary_sim": primary,
+        "mean_iou": by_sim[primary]["mean_iou"],
+        "mean_hit_rate": by_sim[primary]["mean_hit_rate"],
+        "by_sim": by_sim, "clusters": results,
         "note": ("FIRMS multi-day clusters are sparse; IoU/hit rate are reported even "
-                 "when weak. The sim may be the fallback CA until fireline.sim lands."),
+                 "when weak. Both the ROS-tuned physics engine and the model's "
+                 "fallback CA are evaluated on the same cluster set."),
     }
-    REPORT.parent.mkdir(parents=True, exist_ok=True)
-    REPORT.write_text(json.dumps(summary, indent=2))
+    path = out_path or REPORT
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(summary, indent=2))
     return summary
 
 
 if __name__ == "__main__":  # smoke run (<20 s)
     s = run_spread_check(max_clusters=3)
     print(f"spread check ok: clusters={s['n_clusters_found']} evaluated={s['n_clusters_evaluated']} "
-          f"mean IoU={s['mean_iou']} hit={s['mean_hit_rate']} sim={s['sim_sources']}")
+          f"primary={s['primary_sim']} IoU={s['mean_iou']} hit={s['mean_hit_rate']} | " +
+          " ".join(f"{k}: IoU={v['mean_iou']} hit={v['mean_hit_rate']}"
+                   for k, v in s["by_sim"].items()))

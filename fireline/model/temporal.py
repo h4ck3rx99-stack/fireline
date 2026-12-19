@@ -24,6 +24,7 @@ from fireline.model.loader import (
 class TemporalBundle:
     booster: lgb.Booster
     base_rate: float
+    mean_daily_danger: float      # climatology: mean predicted daily danger over training years
     median_soil: float
     median_days_since_rain: float
     metrics: dict[str, float] = field(default_factory=dict)
@@ -63,8 +64,12 @@ class TemporalBundle:
         return self.danger(row)
 
     def scale_factor(self, danger: float) -> float:
-        """Danger == base_rate -> 1.0; bounded 0.25 .. 2.5."""
-        return float(np.clip(danger / max(self.base_rate, 1e-3), 0.25, 2.5))
+        """Danger relative to daily climatology, clipped to [0.2, 5].
+
+        Applied in LOG-ODDS space by the caller (`logit(p) + log(factor)`), so a
+        factor of 1.0 is a no-op and high-danger days do not saturate p to ~1.
+        """
+        return float(np.clip(danger / max(self.mean_daily_danger, 1e-3), 0.2, 5.0))
 
 
 def time_folds(n: int, n_splits: int = 3) -> list[tuple[np.ndarray, np.ndarray]]:
@@ -123,8 +128,9 @@ def train_temporal(df: pd.DataFrame, *, seed: int = 0, n_splits: int = 3) -> Tem
         "gain": [float(v) for v in full.feature_importance("gain")],
         "split": [float(v) for v in full.feature_importance("split")],
     }
+    mean_danger = float(np.clip(full.predict(X), 0.0, 1.0).mean())
     return TemporalBundle(
-        booster=full, base_rate=float(y.mean()),
+        booster=full, base_rate=float(y.mean()), mean_daily_danger=mean_danger,
         median_soil=float(np.median(ordered["soil_moisture"])),
         median_days_since_rain=float(np.median(ordered["days_since_rain"])),
         metrics=metrics, folds=folds_log, importance=importance,

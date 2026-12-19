@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 
 from fireline.contracts import DT_MIN, GRID_N, GridState, Weather
+from fireline.model.bundle import ARTIFACT_DIR
 from fireline.model.inference import predict
 
 PROCESSED = Path("data/processed")
@@ -65,15 +66,16 @@ def load_real_weather_series(start_utc: str | None = None, n_steps: int = 36) ->
 
 def apply_to_real_grid(*, seed: int = 0, n_steps: int = 36, n_seeds: int = 8,
                        start_utc: str | None = "2026-04-16T08:00:00Z",
+                       model_path: Path = ARTIFACT_DIR,
                        out_path: Path | None = None) -> dict[str, Any]:
     """Run `predict` on the real grid and write a small JSON summary to runs/."""
     grid = load_real_grid()
     weather = load_real_weather_series(start_utc, n_steps)
-    risk = predict(grid, weather, seed=seed, n_seeds=n_seeds)
+    risk = predict(grid, weather, seed=seed, n_seeds=n_seeds, model_path=model_path)
     summary = {
         "grid": list(grid.shape), "burnable_cells": int(grid.burnable.sum()),
         "weather_start": weather[0].timestamp_utc if weather else None,
-        "weather_steps": len(weather), "model_path": "runs/model_artifacts",
+        "weather_steps": len(weather), "model_path": str(model_path),
         "ignition_prob": _stats(risk.ignition_prob),
         "burn_prob_1h": _stats(risk.burn_prob_1h),
         "burn_prob_3h": _stats(risk.burn_prob_3h),

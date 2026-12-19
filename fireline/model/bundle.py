@@ -38,10 +38,16 @@ class ModelBundle:
         return self.temporal.danger_from_weather(weather, ts)
 
     def scaled_ignition(self, grid: GridState, weather: Sequence[Weather]) -> tuple[np.ndarray, float]:
-        p = self.ignition_for_grid(grid)
+        """Scale priors by today's danger RELATIVE TO CLIMATOLOGY in log-odds space.
+
+        p' = sigmoid(logit(p) + log(factor)), factor in [0.2, 5]. A fire-season day
+        therefore shifts probabilities without pushing the grid mean to ~1.
+        """
+        p = np.clip(self.ignition_for_grid(grid), 1e-4, 1 - 1e-4).astype(np.float64)
         danger = self.danger_for_weather(weather, weather[0].timestamp_utc if len(weather) else None)
         factor = self.temporal.scale_factor(danger)
-        return np.clip(p * factor, 0, 1).astype(np.float32), factor
+        logit = np.log(p / (1.0 - p)) + np.log(factor)
+        return (1.0 / (1.0 + np.exp(-logit))).astype(np.float32), factor
 
 
 def save_bundle(bundle: ModelBundle, out_dir: Path = ARTIFACT_DIR) -> Path:
@@ -58,6 +64,7 @@ def save_bundle(bundle: ModelBundle, out_dir: Path = ARTIFACT_DIR) -> Path:
         ign_calibration_curve=bundle.ignition.calibration_curve,
         ign_importance=bundle.ignition.importance,
         base_rate=bundle.temporal.base_rate,
+        mean_daily_danger=bundle.temporal.mean_daily_danger,
         median_soil=bundle.temporal.median_soil,
         median_days_since_rain=bundle.temporal.median_days_since_rain,
         temporal_metrics=bundle.temporal.metrics,
@@ -91,6 +98,7 @@ def load_bundle(out_dir: Path = ARTIFACT_DIR) -> ModelBundle | None:
     tmp = TemporalBundle(
         booster=lgb.Booster(model_file=str(out_dir / TMP_FILE)),
         base_rate=float(d.get("base_rate", 0.1)),
+        mean_daily_danger=float(d.get("mean_daily_danger", d.get("base_rate", 0.1))),
         median_soil=float(d.get("median_soil", 0.35)),
         median_days_since_rain=float(d.get("median_days_since_rain", 3.0)),
         metrics=d.get("temporal_metrics", {}),

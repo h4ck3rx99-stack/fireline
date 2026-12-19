@@ -14,8 +14,11 @@ import lightgbm as lgb
 import numpy as np
 import pandas as pd
 from sklearn.isotonic import IsotonicRegression
+from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import average_precision_score, brier_score_loss, roc_auc_score
 from sklearn.model_selection import KFold
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 
 from fireline.contracts import FEATURE_COLUMNS
 
@@ -26,6 +29,9 @@ FEATURE_COLS: tuple[str, ...] = tuple(c for c in FEATURE_COLUMNS if c not in SPA
 # Re-enable explicitly with `use_history_features=True` once real historical
 # burn frequency is available from a period prior to the label detections.
 LEAKY_FEATURES: tuple[str, ...] = ("dist_to_past_fire_m", "hist_burn_freq")
+BASELINE_FEATURES: tuple[str, ...] = (
+    "fuel_density", "slope_deg", "elevation_m", "dist_to_water_m",
+)
 
 
 @dataclass
@@ -185,6 +191,35 @@ def train_ignition(
         neg_ratio_log=log, block_size=block, metrics=metrics,
         calibration_curve=curve, importance=importance,
     )
+
+
+def train_baseline(df: pd.DataFrame, *, seed: int = 0, block: int = 16,
+                   n_splits: int = 4) -> dict[str, float]:
+    """Simple logistic-regression baseline on fuel, slope, elevation, and water distance.
+
+    Trained on ALL negatives (no subsampling) so its Brier score is directly
+    comparable to the calibrated LightGBM. Provided so the model's lift is visible.
+    """
+    y = df["label"].to_numpy(dtype=np.int8)
+    X = df[list(BASELINE_FEATURES)].apply(pd.to_numeric, errors="coerce").to_numpy(np.float32)
+    X = np.nan_to_num(X, nan=-999.0, posinf=-999.0, neginf=-999.0)
+    oof = np.full(len(y), np.nan)
+    for k, (tr, te) in enumerate(spatial_folds(df, block, n_splits, seed)):
+        if len(np.unique(y[tr])) < 2:
+            continue
+        model = make_pipeline(StandardScaler(),
+                              LogisticRegression(max_iter=300, C=1.0, random_state=seed + k))
+        model.fit(X[tr], y[tr])
+        oof[te] = model.predict_proba(X[te])[:, 1]
+    valid = np.isfinite(oof)
+    return {
+        "model": "logreg[fuel+slope+elevation+dist_to_water]",
+        "roc_auc": _safe_auc(y[valid], oof[valid]),
+        "pr_auc": _safe_ap(y[valid], oof[valid]),
+        "brier": float(brier_score_loss(y[valid], np.clip(oof[valid], 0, 1))),
+        "oof_cells": int(valid.sum()), "prevalence": float(y.mean()),
+        "positives": int(y.sum()), "negatives": int((y == 0).sum()),
+    }
 
 
 if __name__ == "__main__":  # smoke run (<20 s)

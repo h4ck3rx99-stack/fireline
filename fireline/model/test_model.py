@@ -9,7 +9,7 @@ import pytest
 
 from fireline.contracts import FEATURE_COLUMNS, CellState, RiskMaps
 from fireline.model.bundle import load_bundle
-from fireline.model.ignition import FEATURE_COLS, train_ignition
+from fireline.model.ignition import BASELINE_FEATURES, FEATURE_COLS, train_baseline, train_ignition
 from fireline.model.loader import (
     DAILY_COLUMNS, feature_frame_from_grid, load_daily, load_fires, load_training_features,
 )
@@ -52,6 +52,15 @@ def test_buffered_wide_label() -> None:
     assert 0 < int(lab.sum()) < len(lab)
 
 
+def test_label_variants_prevalence() -> None:
+    cell = load_training_features(0, "cell")
+    dilated = load_training_features(0, "3x3")
+    assert cell.label_mode == "cell" and dilated.label_mode == "3x3"
+    assert 0 < int(cell.df["label"].sum()) < int(dilated.df["label"].sum())
+    if cell.source.startswith("wide"):
+        assert float(cell.df["label"].mean()) < 0.02  # detection-centre label is sparse
+
+
 def test_daily_table() -> None:
     daily = load_daily(0)
     assert set(DAILY_COLUMNS).issubset(daily.columns)
@@ -80,7 +89,7 @@ def test_spatial_folds_are_blocks() -> None:
 
 def test_ignition_model() -> None:
     fb = load_training_features(0)
-    small = fb.df.sample(n=min(2000, len(fb.df)), random_state=0).reset_index(drop=True)
+    small = fb.df.sample(n=min(5000, len(fb.df)), random_state=0).reset_index(drop=True)
     b = train_ignition(small, seed=0, block=fb.block_size, n_splits=3)
     p = b.predict_proba(small)
     assert p.shape == (len(small),)
@@ -91,6 +100,19 @@ def test_ignition_model() -> None:
     assert len(b.calibration_curve) > 0
 
 
+def test_logistic_baseline_features_and_spatial_metrics() -> None:
+    assert set(BASELINE_FEATURES) == {
+        "fuel_density", "slope_deg", "elevation_m", "dist_to_water_m",
+    }
+    fb = load_training_features(0)
+    small = fb.df.sample(n=min(2500, len(fb.df)), random_state=0).reset_index(drop=True)
+    metrics = train_baseline(small, seed=0, block=fb.block_size, n_splits=3)
+    assert np.isfinite(metrics["roc_auc"]) and 0 <= metrics["roc_auc"] <= 1
+    assert np.isfinite(metrics["pr_auc"]) and 0 <= metrics["pr_auc"] <= 1
+    assert np.isfinite(metrics["brier"]) and 0 <= metrics["brier"] <= 1
+    assert 0 < metrics["prevalence"] < 1
+
+
 def test_temporal_model() -> None:
     b = train_temporal(load_daily(0), seed=0, n_splits=3)
     for k in ("roc_auc", "pr_auc", "brier", "oof_days"):
@@ -98,8 +120,15 @@ def test_temporal_model() -> None:
     w = make_weather(18, seed=0)
     d = b.danger_from_weather(w)
     assert 0.0 <= d <= 1.0
-    assert 0.25 <= b.scale_factor(d) <= 2.5
-    assert abs(b.scale_factor(b.base_rate) - 1.0) < 1e-6
+    assert 0.2 <= b.scale_factor(d) <= 5.0
+    assert abs(b.scale_factor(b.mean_daily_danger) - 1.0) < 1e-6
+    # log-odds scaling stays a probability for extreme factors
+    p = np.full(10, 0.4, dtype=np.float32)
+    eps = 1e-4
+    logit = np.log(np.clip(p, eps, 1 - eps) / (1 - np.clip(p, eps, 1 - eps)))
+    for fac in (0.2, 1.0, 5.0):
+        scaled = 1 / (1 + np.exp(-(logit + np.log(fac))))
+        assert np.isfinite(scaled).all() and (scaled > 0).all() and (scaled < 1).all()
 
 
 def test_fallback_sim_contract() -> None:
@@ -146,7 +175,7 @@ def test_bundle_roundtrip_and_predict(tmp_path: Path) -> None:
     from fireline.model.train import train
 
     art, rep = tmp_path / "art", tmp_path / "rep"
-    m = train(seed=0, out_dir=art, report_dir=rep, max_cells=2500)
+    m = train(seed=0, out_dir=art, report_dir=rep, max_cells=5000)
     assert Path(m["artifact"]).exists()
     b = load_bundle(art)
     assert b is not None and b.ignition.metrics["oof_cells"] > 0
@@ -236,9 +265,19 @@ def test_apply_to_real_grid_and_spread_check(tmp_path: Path) -> None:
     assert len(weather) == 6 and weather[0].timestamp_utc is not None
     s = apply_to_real_grid(n_seeds=2, n_steps=6, out_path=tmp_path / "real_predict.json")
     assert s["grid"] == [64, 64] and s["weather_steps"] == 6
+    assert 0.01 < s["ignition_prob"]["mean"] < 0.6  # no saturation on a fire-season day
     assert s["burn_prob_6h"]["mean"] >= 0
     clusters = find_multiday_clusters(load_fires(0)[0])
     assert isinstance(clusters, list)
+
+    from fireline.model.spread_check import real_sim_run, run_spread_check
+
+    sc = run_spread_check(max_clusters=2, out_path=tmp_path / "spread_check.json")
+    assert "model.fallback_ca" in sc["by_sim"]
+    if real_sim_run is not None:
+        assert "fireline.sim.engine" in sc["by_sim"]
+        assert sc["primary_sim"] == "fireline.sim.engine"
+    assert 0 <= sc["mean_iou"] <= 1
 
 
 if __name__ == "__main__":

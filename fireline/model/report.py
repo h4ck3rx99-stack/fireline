@@ -95,20 +95,26 @@ def write_report(
     temp_importance: dict[str, list[float]], temp_names: Sequence[str],
     meta: dict[str, Any], *, out_dir: Path = REPORT_DIR,
     calibration_curve: list[dict[str, float]] | None = None,
+    rows: list[dict[str, Any]] | None = None,
 ) -> dict[str, Path]:
+    """Write the metrics table. `rows` lets callers report label variants + baselines."""
     out_dir.mkdir(parents=True, exist_ok=True)
     paths: dict[str, Path] = {}
 
-    table = pd.DataFrame([
-        {"model": "spatial_ignition", **{k: v for k, v in ignition_metrics.items() if isinstance(v, (int, float))}},
-        {"model": "temporal_danger", **{k: v for k, v in temporal_metrics.items() if isinstance(v, (int, float))}},
-    ])
+    if rows is None:
+        rows = [
+            {"model": "spatial_ignition", **ignition_metrics},
+            {"model": "temporal_danger", **temporal_metrics},
+        ]
+    table = pd.DataFrame([{k: v for k, v in r.items() if isinstance(v, (int, float, str))}
+                          for r in rows])
     paths["metrics_csv"] = out_dir / "metrics.csv"
     table.to_csv(paths["metrics_csv"], index=False)
 
     paths["metrics_json"] = out_dir / "metrics.json"
     paths["metrics_json"].write_text(json.dumps(
-        {"meta": meta, "spatial_ignition": ignition_metrics, "temporal_danger": temporal_metrics,
+        {"meta": meta, "models": rows, "spatial_ignition": ignition_metrics,
+         "temporal_danger": temporal_metrics,
          "calibration_curve": calibration_curve or []}, indent=2, default=str))
 
     ig = _importance_frame(ign_importance, ign_names)
