@@ -65,6 +65,32 @@ and two tests that lock the current YAML defaults). With the original YAML resto
 `python -m pytest -q` passes (**122 passed**). The shipped parameters remain
 `0.028 / 0.62 / 0.85 / 0.06`.
 
+## FIRMS data assimilation and real-event replay
+
+`assimilation_hook(observations)` accepts 64x64 bool cell masks or sets of
+`(block_row, block_col)` coordinates on the 16x16 400 m grid. Block observations
+map to a deterministic center/nearest burnable cell. At each observation step, the
+hook ignites observed cells that are still unburnt, marks sim-burning cells more
+than one block from all observations as burnt, preserves firebreaks, and records
+`grid.meta['assimilated_at']`.
+
+`python -m fireline.sim.real_event` joins the validator's consecutive-day FIRMS
+pairs into spatial event tracks and selects the track with the most overpasses,
+then the largest observed block footprint. It uses actual weather and runs the
+same initial state/seed with and without assimilation. The replay represents the
+assimilated run; both tracks' per-overpass 400 m active-perimeter metrics are in
+`runs/real_event/metrics.json`. Replay frames follow the existing JSON contract,
+and `meta.observations` lists each overpass's `t` in minutes and `[x,y]` block
+coordinates (grid definition in `meta.observation_grid`).
+
+| Selected event | Overpasses | Steps | Without assimilation: mean IoU; pooled IoU / P / R | With assimilation: mean IoU; pooled IoU / P / R |
+|---|---:|---:|---:|---:|
+| 2026-04-15 to 2026-04-17 | 3 | 216 | 0.333; 0.111 / 1.000 / 0.111 | 0.756; 0.667 / 1.000 / 0.667 |
+
+The run writes `runs/real_event/metrics.json` and `runs/real_event/replay.json`
+(both are ignored by git). Synthetic hook/replay tests and the `--smoke` entry
+points run without reading the dataset.
+
 Branch `agent/physics`. Commits: `231f3a5` (engine + yaml + tests), `144987a` (fast neighbour
 shifts), `5462db9` (calibration), `274b98c` (hook tolerance), `f1d9d0b` (lazy exports + HANDOFF),
 plus the ROS-tuning commit.
