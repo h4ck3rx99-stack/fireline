@@ -72,3 +72,5 @@
 2026-12-19 [LEAD] Human: added design worker (Claude Sonnet) in ../wt-design on agent/design; frontend (agy) told to stop editing web/ (API fixes only). Merge design after twist rehearsal if build + tests pass.
 2026-12-19 [LEAD] Design worker started (claude sonnet, acceptEdits + allowlisted npm/node/python/git/chrome), prompted with briefs/design-agent.md.
 2026-12-19 [LEAD] Design worker blocked on read-only shell cmds; switched it to Claude Code auto mode (classifier-reviewed, no per-step prompts), same policy as codex approve-for-me.
+2026-12-19 [LEAD] TWIST rehearsal run 1 (23:06, 4m52s): FAILED SILENTLY. Ingest exit 1 ("terrain input is missing one or more row/col cells": 10% grid rows dropped), pipeline fell back to the synthetic test world and still printed a full table; train used stale data/processed; calibration fell back to synthetic. Finding #5 (data): impute missing grid cells. Finding #6 (lead): pipeline must fail loudly, never silently switch worlds. Real state restored from backup.
+2026-12-19 [LEAD] Fix #6: pipeline stops (exit 2) if ingest fails on real data; synthetic fallback only with --allow-test-fallback; report header states the world.

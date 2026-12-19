@@ -58,6 +58,10 @@ def table(df: pd.DataFrame, title: str) -> str:
 def build(run: str, root: str = "runs") -> str:
     d = Path(root) / run
     parts = [f"## FIRELINE comparison: run `{run}`", ""]
+    import json
+    sj = d / "summary_steady.json"
+    world = json.loads(sj.read_text()).get("world", "?") if sj.exists() else "?"
+    parts += [f"**World: `{world}`**" + (" — SYNTHETIC test world, not real data" if world == "test" else ""), ""]
     for tag, title in (("steady", "Steady wind"), ("wind_shift", "Mid-run wind shift (adaptability)")):
         f = d / f"metrics_{tag}.csv"
         if f.exists():
