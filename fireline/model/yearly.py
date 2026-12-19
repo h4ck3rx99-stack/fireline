@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import lru_cache
+import os
 from pathlib import Path
 from typing import Any
 
@@ -82,6 +83,8 @@ def _distance_to_class_m(mask: np.ndarray) -> np.ndarray:
 @lru_cache(maxsize=1)
 def _load_wide_aux() -> dict[str, Any] | None:
     """Cached model-side derivatives from WorldCover and its supplied fractions."""
+    if os.environ.get("FIRELINE_MODEL_DATA", "").strip().lower() == "testworld":
+        return None
     if not WIDE_TERRAIN_NPZ.exists():
         return None
     with np.load(WIDE_TERRAIN_NPZ) as z:

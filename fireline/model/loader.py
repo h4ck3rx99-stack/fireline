@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import lru_cache
+import os
 from pathlib import Path
 from typing import Any
 
@@ -46,6 +47,11 @@ WIDE_TERRAIN_NPZ = Path("data/raw/wide/wide_terrain.npz")
 # Detection-centre label variants. `cell` (default) is the 100 m cell containing
 # the FIRMS centre; `3x3` dilates by one cell; `375m` is the old 4-cell footprint.
 LABEL_MODES: dict[str, int] = {"cell": 0, "3x3": 1, "375m": 4}
+
+
+def _force_testworld() -> bool:
+    """Whether callers explicitly requested the deterministic local fixture data."""
+    return os.environ.get("FIRELINE_MODEL_DATA", "").strip().lower() == "testworld"
 
 
 @dataclass
@@ -104,7 +110,7 @@ def load_fires(seed: int = 0, *, grid: GridState | None = None) -> tuple[pd.Data
     The wide indices are required to label cells of the wide raster; they are
     canonical outputs of fireline.data and are allowed extra columns here.
     """
-    if FIRES_CSV.exists():
+    if not _force_testworld() and FIRES_CSV.exists():
         try:
             df = pd.read_csv(FIRES_CSV)
             missing = [c for c in FIRE_COLUMNS if c not in df.columns]
@@ -113,14 +119,15 @@ def load_fires(seed: int = 0, *, grid: GridState | None = None) -> tuple[pd.Data
                 return df, f"processed:{FIRES_CSV}"
         except Exception:  # pragma: no cover - defensive against half-written files
             pass
-    try:
-        from fireline.data.ingest import load_fires as real_load_fires  # type: ignore
+    if not _force_testworld():
+        try:
+            from fireline.data.ingest import load_fires as real_load_fires  # type: ignore
 
-        df = real_load_fires(PROCESSED)
-        if isinstance(df, pd.DataFrame) and set(FIRE_COLUMNS).issubset(df.columns):
-            return df, "fireline.data.ingest"
-    except Exception:
-        pass
+            df = real_load_fires(PROCESSED)
+            if isinstance(df, pd.DataFrame) and set(FIRE_COLUMNS).issubset(df.columns):
+                return df, "fireline.data.ingest"
+        except Exception:
+            pass
     from fireline.testworld import make_fires, make_grid
 
     g = grid if grid is not None else make_grid(seed)
@@ -147,17 +154,18 @@ def load_training_features(seed: int = 0, label_mode: str = "cell") -> FeatureBu
     note = ""
 
     wide_fires = fires if {"wide_row", "wide_col"}.issubset(fires.columns) else None
-    try:
-        from fireline.data.features import load_wide_features  # type: ignore
+    if not _force_testworld():
+        try:
+            from fireline.data.features import load_wide_features  # type: ignore
 
-        candidate = load_wide_features(fires=wide_fires, wide_path=WIDE_TERRAIN_NPZ)
-        if isinstance(candidate, pd.DataFrame) and set(FEATURE_COLUMNS).issubset(candidate.columns):
-            df = candidate
-            source = "wide:fireline.data.features"
-    except Exception as exc:  # module/file may not exist yet
-        note = f"load_wide_features unavailable ({type(exc).__name__})"
+            candidate = load_wide_features(fires=wide_fires, wide_path=WIDE_TERRAIN_NPZ)
+            if isinstance(candidate, pd.DataFrame) and set(FEATURE_COLUMNS).issubset(candidate.columns):
+                df = candidate
+                source = "wide:fireline.data.features"
+        except Exception as exc:  # module/file may not exist yet
+            note = f"load_wide_features unavailable ({type(exc).__name__})"
 
-    if df is None and WIDE_FEATURES_CSV.exists():
+    if not _force_testworld() and df is None and WIDE_FEATURES_CSV.exists():
         try:
             candidate = pd.read_csv(WIDE_FEATURES_CSV)
             if set(FEATURE_COLUMNS).issubset(candidate.columns):
@@ -186,6 +194,8 @@ def load_training_features(seed: int = 0, label_mode: str = "cell") -> FeatureBu
         grid = make_grid(seed)
         fires = make_fires(grid, seed=seed)
         df = _ensure_features(make_features(grid, fires))
+        df["label"] = _labels_from_wide_fires(
+            df, fires, buffer_cells=LABEL_MODES[label_mode]).to_numpy(dtype=np.int8)
         source = "testworld"
         note = (note + " | using fireline.testworld.make_features/make_fires").strip(" |")
 
@@ -292,6 +302,9 @@ def build_daily_table_from_weather(
 @lru_cache(maxsize=2)
 def load_daily(seed: int = 0) -> pd.DataFrame:
     """Daily fire-danger table: processed CSV, then real weather+fires, then stand-in."""
+    if _force_testworld():
+        fires, _ = load_fires(seed)
+        return synthesize_daily(fires, seed=seed, source="testworld")
     if DAILY_CSV.exists():
         try:
             df = pd.read_csv(DAILY_CSV)
