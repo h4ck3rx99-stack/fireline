@@ -85,6 +85,11 @@ class OptimisedPolicy:
     w_priority: float = 6.0
     attack_weight: float = 1.0   # scale of direct-attack priority (spread potential of a burning cell)
     stickiness: float = 1.5      # cost bonus for keeping the previous target (avoids thrashing)
+    lines: bool = True           # build lines ahead when the fire exceeds attack capacity
+    fresh_weight: float = 0.0    # extra attack priority for cells with many burn steps left
+    ring: bool = True            # plan a closed containment ring on a feasible isochrone
+    ring_margin: float = 1.0     # required build-capacity / ring-length ratio
+    ring_p: float = 0.5          # ensemble agreement needed to put a cell inside the ring
     wind_dir_change: float = 30.0
     wind_speed_change: float = 3.0
     params: dict | None = None
@@ -130,6 +135,41 @@ class OptimisedPolicy:
         dd = abs((w.wind_dir_deg - self._wind[0] + 180) % 360 - 180)
         return dd > self.wind_dir_change or abs(w.wind_speed_ms - self._wind[1]) > self.wind_speed_change
 
+    # ---------------------------------------------------------------- ring
+    def _ring(self, grid: GridState, arrival: np.ndarray, units: list[Unit],
+              unit_types: dict[str, UnitType]) -> tuple[np.ndarray, float] | None:
+        """Smallest isochrone T whose outer boundary (burnable, unburnt cells) the line-building
+        units can finish before the fire gets there. Non-burnable cells and existing firebreaks are
+        free barriers. Returns (ring mask, T) or None if no isochrone is feasible."""
+        builders = [u for u in units if ActionKind.FIREBREAK in unit_types[u.type].actions]
+        if not builders:
+            return None
+        cur = np.isin(grid.state, [CellState.BURNING, CellState.BURNT])
+        fy, fx = np.argwhere(grid.state == CellState.BURNING).mean(0)
+        open_ = (grid.state == CellState.UNBURNT) & grid.burnable
+        finite = np.isfinite(arrival) & (self._p_arrive >= self.ring_p)
+        levels = sorted({float(v) for v in np.unique(arrival[finite]) if v >= 2})
+        for T in levels:
+            region = cur | (finite & (arrival <= T))
+            grown = region.copy()
+            grown[1:, :] |= region[:-1, :]; grown[:-1, :] |= region[1:, :]
+            grown[:, 1:] |= region[:, :-1]; grown[:, :-1] |= region[:, 1:]
+            grown[1:, 1:] |= region[:-1, :-1]; grown[:-1, :-1] |= region[1:, 1:]
+            grown[1:, :-1] |= region[:-1, 1:]; grown[:-1, 1:] |= region[1:, :-1]
+            ring = grown & ~region & open_
+            L = int(ring.sum())
+            if L == 0:
+                continue
+            cap = 0.0
+            for u in builders:
+                ut = unit_types[u.type]
+                travel = max(abs(u.x - fx), abs(u.y - fy)) / max(ut.speed_cells_per_step, 1e-6)
+                steps = max(0.0, T - travel)
+                cap += min(u.capacity_left, steps / (1 + ut.cooldown_steps))
+            if cap >= self.ring_margin * L:
+                return ring, T
+        return None
+
     # ---------------------------------------------------------------- plan
     def plan(self, t: int, grid: GridState, weather: Weather, units: list[Unit],
              unit_types: dict[str, UnitType]) -> list[Action]:
@@ -149,10 +189,17 @@ class OptimisedPolicy:
 
         cand_xy, cand_pri, cand_arr, cand_burning = [], [], [], []
         line = unburnt & (p >= self.min_p) & (arrival >= 1)
+        ring = self._ring(grid, arrival, units, unit_types) if self.ring else None
+        self._ring_T = None if ring is None else ring[1]
+        if ring is not None:
+            # every ring cell is a line candidate; earlier arrival = higher priority
+            line = ring[0]
         ys, xs = np.nonzero(line)
         if len(xs):
             # priority: likely to burn, soon-ish, valuable; prefer the leading edge (arrival small)
             pri = p[ys, xs] * value[ys, xs] / (1 + 0.15 * arrival[ys, xs])
+            if ring is not None:
+                pri = 1.0 + value[ys, xs] / (1 + 0.15 * np.clip(arrival[ys, xs], 0, 1e3))
             order = np.argsort(-pri)[: 6 * len(free) + 20]
             for i in order:
                 cand_xy.append((int(xs[i]), int(ys[i]))); cand_pri.append(float(pri[i]))
@@ -166,6 +213,9 @@ class OptimisedPolicy:
                 if dx or dy:
                     pot += np.roll(np.roll(pu, -dy, 0), -dx, 1)
         fpot = pot[fire[:, 1], fire[:, 0]]
+        if self.fresh_weight:
+            left = grid.burn_steps_left[fire[:, 1], fire[:, 0]].astype(np.float32)
+            fpot = fpot * (1 + self.fresh_weight * left / max(float(left.max()), 1.0))
         for i in np.argsort(-fpot)[: 3 * len(free) + 5]:
             x, y = fire[i]
             cand_xy.append((int(x), int(y))); cand_pri.append(float(self.attack_weight * fpot[i] / 3.0))
@@ -175,7 +225,7 @@ class OptimisedPolicy:
 
         attack_cap = sum(u.capacity_left for u in units
                          if ActionKind.DIRECT_ATTACK in unit_types[u.type].actions)
-        big_fire = len(fire) > attack_cap  # cannot be put out directly: build lines ahead too
+        big_fire = (self.lines and len(fire) > attack_cap) or ring is not None  # cannot be put out directly: build lines ahead too
         cand = np.array(cand_xy)
         big = 1e6
         cost = np.full((len(free), len(cand)), big)
@@ -199,6 +249,7 @@ class OptimisedPolicy:
                 kinds[(i, j)] = k
         rows, cols = linear_sum_assignment(cost)
         acts = []
+        assigned = {int(i) for i, j in zip(rows, cols) if cost[i, j] < big / 2}
         for i, j in zip(rows, cols):
             if cost[i, j] >= big / 2:
                 continue
@@ -208,4 +259,10 @@ class OptimisedPolicy:
                                reason=(f"p_burn={self._p_arrive[cand_xy[j][1], cand_xy[j][0]]:.2f}, "
                                        f"fire ETA {cand_arr[j] * 10:.0f} min, cost {cost[i, j]:.1f}")
                                if not cand_burning[j] else f"direct attack, spread potential {cand_pri[j]:.2f}"))
+        # no feasible containment task: fall back to the greedy rule instead of idling
+        rest = [u for i, u in enumerate(free) if i not in assigned]
+        if rest:
+            g = GreedyPolicy()
+            acts += [a.__class__(a.unit_id, a.kind, a.target, a.path, 0.0, "fallback: nearest fire")
+                     for a in g.plan(t, grid, weather, rest, unit_types)]
         return acts

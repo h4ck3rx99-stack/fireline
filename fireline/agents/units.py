@@ -87,13 +87,15 @@ class UnitController:
             u.cooldown_left = max(0, u.cooldown_left - 1)
             label = ActionKind.IDLE
             if u.capacity_left <= 0 and (u.id not in self.orders or self.orders[u.id].action.kind != ActionKind.REFILL):
-                base = u.base or (u.x, u.y)
-                self.orders[u.id] = _Order(Action(u.id, ActionKind.REFILL, base, reason="empty"))
+                tgt, why = self.refill_point(u, ut, grid)
+                self.orders[u.id] = _Order(Action(u.id, ActionKind.REFILL, tgt, reason=why))
             o = self.orders.get(u.id)
             if o is not None:
                 a = o.action
                 goal = a.target
-                reach = 0 if a.kind in (ActionKind.MOVE, ActionKind.REFILL) else ut.reach_cells
+                reach = 0 if a.kind == ActionKind.MOVE else (
+                    1 if a.kind == ActionKind.REFILL and a.reason == "water" else
+                    0 if a.kind == ActionKind.REFILL else ut.reach_cells)
                 if cheb((u.x, u.y), goal) <= reach:
                     if a.kind == ActionKind.REFILL:
                         u.capacity_left = ut.capacity; label = ActionKind.REFILL
@@ -124,8 +126,10 @@ class UnitController:
         cost = costs[ut.name]
         need = not o.path or any(not np.isfinite(cost[y, x]) for x, y in o.path[:3])
         if need:
-            goal = self._approach_cell(o.action.target, cost, (u.x, u.y),
-                                       0 if o.action.kind in (ActionKind.MOVE, ActionKind.REFILL) else ut.reach_cells)
+            k = o.action.kind
+            r = 0 if k == ActionKind.MOVE else (1 if k == ActionKind.REFILL and o.action.reason == "water"
+                                                 else 0 if k == ActionKind.REFILL else ut.reach_cells)
+            goal = self._approach_cell(o.action.target, cost, (u.x, u.y), r)
             p = None if goal is None else astar(cost, (u.x, u.y), goal)
             if not p:
                 self.orders.pop(u.id, None)  # unreachable: drop, policy will re-plan
@@ -158,6 +162,20 @@ class UnitController:
                     if d < bd:
                         best, bd = (x, y), d
         return best
+
+    WATER_REFILL = ("engine", "air_tanker")
+
+    def refill_point(self, u: Unit, ut: UnitType, grid: GridState) -> tuple[tuple[int, int], str]:
+        """Engines/air tankers draft from the nearest water body (water = non-burnable, no fuel,
+        not a firebreak); everyone else returns to base."""
+        if ut.name in self.WATER_REFILL:
+            water = (~grid.burnable) & (grid.fuel_class == 0)
+            ys, xs = np.nonzero(water)
+            if len(xs):
+                d = np.maximum(abs(xs - u.x), abs(ys - u.y))
+                i = int(np.argmin(d))
+                return (int(xs[i]), int(ys[i])), "water"
+        return (u.base or (u.x, u.y)), "base"
 
     # ------------------------------------------------------------------ hook
     def hook(self, policy: Policy | None) -> StepHook:

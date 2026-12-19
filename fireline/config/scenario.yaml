@@ -17,4 +17,4 @@ wind_shift:            # adaptability scenario
   wind_speed_ms: 9.0
 no_go_cells: []        # [[x, y], ...] cells units may not enter
 high_risk_quantile: 0.8
-optimiser: {replan_every: 3, horizon: 18, members: 6}
+optimiser: {replan_every: 3, horizon: 18, members: 6, w_priority: 1.0, lines: false, ring: true}
