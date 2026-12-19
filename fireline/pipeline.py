@@ -37,6 +37,8 @@ def main() -> None:
     ap.add_argument("--n-seeds", type=int, default=None)
     ap.add_argument("--world", default="raw", choices=["raw", "test"])
     ap.add_argument("--skip-train", action="store_true")
+    ap.add_argument("--apply-calibration", action="store_true",
+                    help="write calibrated params into config/physics.yaml (default: report only)")
     a = ap.parse_args()
     log: list = []
     run_dir = Path("runs") / a.run
@@ -60,7 +62,8 @@ def main() -> None:
         _stage("train", train, log)
         def calibrate():
             import subprocess, sys
-            r = subprocess.run([sys.executable, "-m", "fireline.sim.calibrate"])
+            r = subprocess.run([sys.executable, "-m", "fireline.sim.calibrate",
+                                "--write" if a.apply_calibration else "--no-write"])
             if r.returncode:
                 raise RuntimeError(f"calibrate exit {r.returncode}")
         _stage("calibrate", calibrate, log)
