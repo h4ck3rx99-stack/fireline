@@ -45,6 +45,10 @@ selected under the stated rule.
 | Year/month CV, old features | Logistic | 0.000062010 | 0.6201 | 0.00009321 | 0.000062006 |
 | Year/month CV, new features | **LightGBM (served)** | 0.000062010 | **0.8689** | **0.00039138** | **0.000061993** |
 | Year/month CV, new features | Logistic | 0.000062010 | 0.8222 | 0.00025963 | 0.000061998 |
+| Full year, month-only empirical baseline | Fold-trained monthly fire rate | 0.000062010 | 0.8339 | 0.00021823 | 0.000061999 |
+| Feb-May only, new features | **LightGBM (served)** | 0.000160847 | 0.7400 | 0.00042762 | 0.000160798 |
+| Feb-May only, new features | Logistic | 0.000160847 | 0.6884 | 0.00031579 | 0.000160810 |
+| Full year, new features without month | LightGBM | 0.000062010 | 0.6532 | 0.00011012 | 0.000062005 |
 
 Metrics use 127,757 weighted OOF sample rows representing 82,196,016 cell-month
 exposures (5,097 positive cell-months). New features improve both ranking metrics
@@ -52,6 +56,16 @@ over the same-CV old set. On the new features LightGBM beats logistic on both
 ROC-AUC and PR-AUC, so `predict()` serves LightGBM. Brier scores remain close to
 the event-rate-only reference; probability skill is modest despite the ranking
 gain. The old pooled scores are a context reference, not a like-for-like target.
+
+The month-only baseline reaches 0.8339 ROC-AUC and 0.00021823 PR-AUC; served
+LightGBM adds 0.035 ROC-AUC and raises PR-AUC 1.79x over it for the full year.
+Within Feb-May, LightGBM ROC-AUC is 0.7400, and removing month lowers full-year
+ROC-AUC to 0.6532, showing meaningful spatial/history signal alongside a strong
+seasonality contribution. All these rows use the same four spatial folds and
+population weights; model scores use the training pipeline's OOF isotonic
+calibration, while month-only predictions are fold-trained weighted monthly
+event rates. The Feb-May metrics filter those same OOF predictions to those
+months; their prevalence is 0.000160847.
 
 ## Inference and temporal danger
 
