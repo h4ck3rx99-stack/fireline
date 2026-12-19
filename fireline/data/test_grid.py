@@ -1,7 +1,8 @@
 import numpy as np
 import pandas as pd
 
-from fireline.data.grid import resample_weather, slope_aspect
+from fireline.data.grid import (fuel_moisture_from_weather, resample_weather,
+                                slope_aspect)
 
 
 def test_slope_aspect_matches_canonical_north_row_convention():
@@ -25,3 +26,13 @@ def test_weather_resample_wraps_direction_and_emits_u_v():
     assert np.allclose(result.rain_mm.iloc[:6], 1.0)
     assert np.allclose(result.wind_u_ms.iloc[0], 0.1745, atol=0.03)
     assert result.wind_v_ms.iloc[0] < -9.99
+
+
+def test_simard_emc_normalizes_dead_fuel_moisture_and_rain_saturates():
+    dry = fuel_moisture_from_weather(25.0, 30.0)
+    humid = fuel_moisture_from_weather(15.0, 95.0)
+    assert 0.18 <= dry <= 0.21  # 5-6% EMC / 30% extinction moisture
+    assert humid > 0.7
+    assert dry < fuel_moisture_from_weather(25.0, 30.0, rain_mm_24h=5.0) < 1.0
+    assert fuel_moisture_from_weather(25.0, 30.0, rain_mm_24h=10.0) == 1.0
+    assert fuel_moisture_from_weather(25.0, 30.0, rain_mm_24h=20.0) == 1.0
