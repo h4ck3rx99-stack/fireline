@@ -7,3 +7,4 @@ __pycache__/
 .venv/
 *.tgz
 data/raw_twist/
+data/raw_twist_fake/

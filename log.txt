@@ -95,3 +95,7 @@
 [ADAPTION] spent copilot-inference: 0.00014924 credits
 2026-12-19 [ML] DONE: predict on real grid now spatially varying (11 levels, max/median 2.8x; matches wide-raster LightGBM, corr 1.000); 122->134 tests. [LEAD] merged agent/ml; re-running final pipeline with risk-weighted ignitions.
 2026-12-19 [LEAD] FINAL table v2 (final2, risk-weighted ignitions): steady opt vs greedy burned -104 ha [-177,-32] (-25.9%), containment -104 min [-158,-50] (-22.9%), resources -24 [-44,-4]; wind shift burned -203 [-368,-39] (-26.2%), containment -119 [-192,-46], resources -40 [-69,-12], travel +6 n.s. docs/RESULTS.md + dashboard updated.
+[ADAPTION] spent copilot-inference: 0.00016339 credits
+[ADAPTION] spent copilot-inference: 0.0001673 credits
+[ADAPTION] spent copilot-inference: 0.00016152 credits
+2026-12-20 [LEAD] Human: twist waits for 'run twist' (save files to data/raw_twist only). Fake twist moved to data/raw_twist_fake. New round: adaption offline commander (<=600 credits approved), optimiser v2 (Claude Sonnet, merge only if 30-seed table improves), physics assimilation + real-event replay, ML arrival map, design scenario builder.

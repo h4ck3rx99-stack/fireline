@@ -1,0 +1,8 @@
+Round 2 / OPTIMISER v2 worker (Claude). Own fireline/agents/ and fireline/eval/ and fireline/config/{units,scenario}.yaml only. Do not edit contracts.py, sim/, model/, data/, api/, web/.
+Read fireline/eval/HANDOFF.md and fireline/agents/policies.py (OptimisedPolicy v1) first. Keep v1 available (e.g. policy name 'optimised_v1') for comparison.
+1. Pre-positioning: idle units move toward top-risk cells (grid.ignition_prob x value, or the ML arrival map if fireline.model.arrival exists) before/at ignition, during the dispatch delay, instead of waiting at base.
+2. Anchored containment: line segments may anchor on non-burnable cells (WorldCover water 80, bare 60, built 50 = fuel_class NONE / ~burnable). Prefer short segments that close a gap between the fire's predicted path and a natural barrier.
+3. Travel-time cost in the assignment so total travel does not rise vs greedy (currently +6 km n.s. under wind shift).
+4. Optional: if grid.meta has 'assimilated_at' (set by the physics data-assimilation hook), force a re-plan that step.
+5. Evaluation (decides the merge): python -m fireline.eval.runner --world raw --n-seeds 30 --run opt_v2 (steady + wind shift), SAME seeds as v1. Produce a table v2 vs v1 vs greedy with paired CIs (python -m fireline.eval.report). v2 must not be significantly worse than v1 on any headline metric and should improve burned area or containment. Report honestly; if v2 does not beat v1, say so and keep v1 as default.
+6. Determinism: same seed -> same result. Keep FIRELINE_OFFLINE=1 python -m pytest -q green. Commit small steps, update fireline/eval/HANDOFF.md, stop.
