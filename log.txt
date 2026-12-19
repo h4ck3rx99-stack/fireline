@@ -62,3 +62,10 @@
 2026-12-19 [ADAPTION] DONE: dataset rebuilt from real optimiser runs (est. 17 credits), FIRELINE_OFFLINE=1 switch.
 2026-12-19 [LEAD] MERGED physics/ml/adaption freeze fixes; fixed api copilot router call (signature drift). Suite 120 passed offline, no credit spend during tests. 22:27 FEATURE FREEZE.
 2026-12-19 [LEAD] FINAL table (runs/final, 30 seeds, real grid): steady opt vs greedy burned -155.8 ha [-275,-37] (-33.6%), containment -104 min [-163,-45]; resources/travel n.s. Wind shift: burned -200 ha [-392,-7] (-22.9%), containment -120 min, resources -35 [-58,-12], travel +5 km n.s. Saved to docs/RESULTS.md.
+2026-12-19 [LEAD] Human: twist rehearsal now; physics LOEO calibration (apply only if held-out IoU clearly > 0.13 + tests pass); ML seasonality baselines; adaption actual credits; start dashboard.
+2026-12-19 [LEAD] TWIST rehearsal finding #1: weather unit transforms hard-coded (/3.6, IST) not schema-driven; degF would pass silently. Sent to data worker.
+2026-12-19 [LEAD] TWIST rehearsal finding #2: profile.py lacks numeric ranges/unit hints (brief required); needed to spot degF/m/s.
+2026-12-19 [LEAD] TWIST rehearsal finding #3: terrain fraction columns use prefix rule, breaks on arbitrary rename -> explicit fraction_columns mapping. Sent with #2 (profile ranges + unit/column hints) to data.
+2026-12-19 [LEAD] TWIST rehearsal finding #4 (lead, fixed): pipeline calibrate stage ignored --raw (would calibrate old data); now passes --raw and processed fires.
+2026-12-19 [ADAPTION] CREDITS (actual): neither the SDK nor the Adaption platform listing exposes consumed credits per dataset. Confirmed charged: copilot inference 0.00295 (usage records). Adaptive Data jobs: toy 1,200 rows (est. 12) status running, evaluation available: grade A->A, score 9.0->9.3 (+3.3%); real-optimiser 1,632 rows (est. 17) running 0/1632. Upper bound committed so far = 29.003 of 1,250 (estimates); exact charge must be read from the Adaption dashboard billing page.
+2026-12-19 [ML] Seasonality check: month-only baseline AUC 0.834 vs served 0.869 (+0.035 beyond seasonality); Feb-May only LGBM 0.740 vs LR 0.688; no-month full year 0.653.

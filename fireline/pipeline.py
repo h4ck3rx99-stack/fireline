@@ -62,7 +62,8 @@ def main() -> None:
         _stage("train", train, log)
         def calibrate():
             import subprocess, sys
-            r = subprocess.run([sys.executable, "-m", "fireline.sim.calibrate",
+            r = subprocess.run([sys.executable, "-m", "fireline.sim.calibrate", "--raw", a.raw,
+                                "--fires", str(Path(a.out) / "fires.csv"),
                                 "--write" if a.apply_calibration else "--no-write"])
             if r.returncode:
                 raise RuntimeError(f"calibrate exit {r.returncode}")
