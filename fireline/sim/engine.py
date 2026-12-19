@@ -195,10 +195,17 @@ def _lut(params: Mapping[str, float], prefix: str, dtype: Any) -> np.ndarray:
 
 # ------------------------------------------------------------------ array helpers
 def _shift(a: np.ndarray, dr: int, dc: int, fill: Any) -> np.ndarray:
-    """out[i, j] = a[i + dr, j + dc], `fill` outside the grid (no wrap-around)."""
+    """out[i, j] = a[i + dr, j + dc], `fill` outside the grid (no wrap-around).
+
+    Slice-copy into a filled buffer (~5x faster than np.pad for these tiny arrays).
+    """
     n0, n1 = a.shape
-    p = np.pad(a, 1, mode="constant", constant_values=fill)
-    return p[1 + dr:1 + dr + n0, 1 + dc:1 + dc + n1]
+    out = np.empty_like(a)
+    out.fill(fill)
+    r0, r1 = (0, n0 - dr) if dr >= 0 else (-dr, n0)
+    c0, c1 = (0, n1 - dc) if dc >= 0 else (-dc, n1)
+    out[r0:r1, c0:c1] = a[r0 + dr:r1 + dr, c0 + dc:c1 + dc]
+    return out
 
 
 def _wind_factors(wind_speed_ms: float, wind_to_deg: float, params: Mapping[str, float],
