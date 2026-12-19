@@ -16,7 +16,7 @@ function copilotRender() {
   th.scrollTop = th.scrollHeight;
 }
 async function copilotSync() {
-  if (S.runId) { try { await api.setCopilotContext(S.runId, S.fi); } catch (e) { /* non-fatal */ } }
+  if (S.runId) { try { await api.setCopilotContext(S.runId, S.fi, SCN.whatIf ? scnOverrides() : null); } catch (e) { /* non-fatal */ } }
 }
 async function copilotFetchSitrep() {
   S.sitrepBusy = true; copilotRender();

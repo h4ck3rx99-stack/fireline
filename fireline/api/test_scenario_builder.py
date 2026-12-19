@@ -164,3 +164,10 @@ def test_upload_weather_with_mapping(client: TestClient) -> None:
                                            "mapping": {"temp_c": "temp_celsius"}})
     assert ok.status_code == 200, ok.text
     assert ok.json()["rows_out"] > 0 and ok.json()["mapping_used"]["temp_c"] == "temp_celsius"
+
+
+def test_batch_matches_single_run(client: TestClient) -> None:
+    ov = {"n_steps": 12, "wind_speed_ms": 6}
+    one = client.post("/simulate", json={"scenario": "no_intervention", "seed": 0, "overrides": ov, "save": False}).json()["metrics"]
+    b = client.post("/simulate/batch", json={"scenarios": ["no_intervention"], "seeds": 2, "overrides": ov, "save": False}).json()
+    assert b["scenarios"]["no_intervention"]["per_seed"][0]["metrics"] == one

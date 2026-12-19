@@ -549,3 +549,38 @@ def make_synthetic_results(n_seeds: int = 30) -> dict[str, Any]:
         "scenarios": steady["scenarios"],
         "paired_opt_minus_base": steady["paired_opt_minus_base"],
     }
+
+
+def simulate_job(scenario: str, seed: int, overrides: dict[str, Any], keep: bool) -> tuple[dict[str, Any] | None, str, dict[str, float]]:
+    """Process-pool worker: returns (replay or None, run_id, metrics)."""
+    rep = simulate_replay(scenario=scenario, seed=seed, overrides=overrides)
+    return (rep if keep else None), str(rep["meta"]["run_id"]), rep["metrics"]
+
+
+_POOL: Any = None
+_POOL_LOCK = threading.Lock()
+
+
+def get_pool() -> Any:
+    """Lazily created process pool for live-preview batches (each worker caches the world)."""
+    global _POOL
+    with _POOL_LOCK:
+        if _POOL is None:
+            import os
+            from concurrent.futures import ProcessPoolExecutor
+            _POOL = ProcessPoolExecutor(max_workers=max(1, min(8, (os.cpu_count() or 2) - 1)))
+        return _POOL
+
+
+def run_batch(jobs: list[tuple[str, int]], overrides: dict[str, Any], keep_seed: int) -> list[tuple[dict[str, Any] | None, str, dict[str, float]]]:
+    try:
+        futs = [get_pool().submit(simulate_job, sc, sd, overrides, sd == keep_seed) for sc, sd in jobs]
+        return [f.result() for f in futs]
+    except ScenarioError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - broken pool: fall back to serial in-process
+        if isinstance(exc, ValueError):
+            raise
+        global _POOL
+        _POOL = None
+        return [simulate_job(sc, sd, overrides, sd == keep_seed) for sc, sd in jobs]

@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from fireline.api.context import CopilotContextStore
-from fireline.api.simulator import make_synthetic_results, simulate_replay
+from fireline.api.simulator import make_synthetic_results, run_batch, simulate_replay
 from fireline.api.upload import ingest_upload
 from fireline.api.validate import MAX_LIVE_SEEDS, ScenarioError, validate_overrides, validate_scenario, validate_seed
 from fireline.api.storage import (
@@ -129,6 +129,24 @@ def create_app(
         ctx_store.set_scenario(req.scenario)
         return {"ok": True, "run_id": ctx_store.run_id, "frame_idx": ctx_store.frame_idx}
 
+    @app.on_event("startup")
+    def _prewarm_pool() -> None:  # live-preview workers load the world once, off the request path
+        import os
+        import threading
+
+        if os.environ.get("FIRELINE_NO_PREWARM") or os.environ.get("PYTEST_CURRENT_TEST"):
+            return
+
+        def warm() -> None:
+            try:
+                from fireline.api.simulator import get_pool, simulate_job
+                pool = get_pool()
+                for f in [pool.submit(simulate_job, "no_intervention", 0, {"n_steps": 12}, False) for _ in range(pool._max_workers)]:
+                    f.result()
+            except Exception:  # noqa: BLE001
+                pass
+        threading.Thread(target=warm, daemon=True).start()
+
     @app.get("/health")
     def health() -> dict[str, Any]:
         return {
@@ -206,18 +224,22 @@ def create_app(
         _, _, ov = first
         out: dict[str, Any] = {"n_seeds": req.seeds, "seed_start": req.seed_start, "scenarios": {}, "run_ids": {}, "replays": {},
                                "label": f"live preview, {req.seeds} seeds; official results use 30"}
-        for sc in req.scenarios:
-            per_seed = []
-            for k in range(req.seeds):
-                seed = validate_seed(req.seed_start + k) if req.seed_start + k <= 100_000 else 0
-                rep = _simulate(sc, seed, ov)
-                per_seed.append({"seed": seed, "metrics": rep["metrics"]})
-                if k == 0:
-                    rid = str(rep["meta"]["run_id"])
-                    out["replays"][sc] = rep
-                    out["run_ids"][sc] = rid
-                    if req.save:
-                        save_replay(rid, rep, runs_path)
+        jobs = [(sc, req.seed_start + k) for sc in req.scenarios for k in range(req.seeds)]
+        for _, sd in jobs:
+            validate_seed(sd)
+        try:
+            res = run_batch(jobs, ov, req.seed_start)
+        except ScenarioError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        by_sc: dict[str, list[dict[str, Any]]] = {sc: [] for sc in req.scenarios}
+        for (sc, sd), (rep, rid, metrics) in zip(jobs, res):
+            by_sc[sc].append({"seed": sd, "metrics": metrics})
+            if rep is not None:
+                out["replays"][sc] = rep
+                out["run_ids"][sc] = rid
+                if req.save:
+                    save_replay(rid, rep, runs_path)
+        for sc, per_seed in by_sc.items():
             keys = [m for m in per_seed[0]["metrics"] if isinstance(per_seed[0]["metrics"][m], (int, float))]
             mean = {m: sum(p["metrics"][m] for p in per_seed) / len(per_seed) for m in keys}
             out["scenarios"][sc] = {"per_seed": per_seed, "mean": mean}

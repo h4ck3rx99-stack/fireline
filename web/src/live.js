@@ -1,27 +1,30 @@
 /* Live tab: hero map + right rail (metrics, units, copilot). */
 const LiveView = {
   mount(root) {
-    root.innerHTML = '<div class="live"><div class="map-col"><div class="map-wrap" id="map-wrap"><canvas id="map"></canvas>' +
+    root.innerHTML = '<div class="live' + (SCN.open ? " dr-open" : "") + '"><div id="drawer-slot">' + (SCN.open ? drawerHtml() : "") + '</div><div class="map-col"><div class="map-wrap" id="map-wrap"><canvas id="map"></canvas>' +
       '<div class="ov tl" id="ov-counts"></div><div class="ov tc" id="ov-whatif"></div><div class="ov tr" id="ov-wind"></div>' +
       '<div class="ov bl legend"><div><i class="sw" style="background:#FF6A1A"></i>Burning</div><div><i class="sw" style="background:#2A2522;border:1px solid #555"></i>Burnt</div>' +
       '<div><i class="sw" style="background:#3FD0E0"></i>Firebreak / wet line</div><div><i class="sw" style="background:#2c4a68"></i>Water</div><div><i class="sw" style="background:#F0B429"></i>Risk overlay</div></div>' +
       '<div class="ov br" id="ov-scale"><div class="scalebar" id="scalebar"></div><div>1 km</div></div></div>' +
-      '<div class="map-tools"><label class="chk"><input type="checkbox" id="risk-toggle"> Risk overlay</label><span class="muted" id="map-sub"></span></div></div>' +
+      '<div class="map-tools"><button class="btn sm' + (SCN.open ? " primary" : "") + '" id="btn-builder">Scenario builder</button><label class="chk"><input type="checkbox" id="risk-toggle"> Risk overlay</label><label class="chk" id="arr-wrap" style="display:none"><input type="checkbox" id="arr-toggle"> Arrival-time overlay</label><span class="muted" id="map-sub"></span></div></div>' +
       '<div class="rail"><section class="panel"><div class="panel-h"><h2>Live metrics</h2><span class="muted" id="m-sub"></span></div><div class="cards" id="m-cards"></div></section>' +
-      '<section class="panel units"><div class="panel-h"><h2>Units</h2></div><div id="u-rows"></div></section>' + scenarioHtml() + copilotHtml() + "</div></div>";
+      '<section class="panel units"><div class="panel-h"><h2>Units</h2></div><div id="u-rows"></div></section>' + copilotHtml() + "</div></div>";
     const rt = document.getElementById("risk-toggle");
     rt.checked = S.showRisk;
     rt.addEventListener("change", () => { S.showRisk = rt.checked; LiveView.update(); });
+    document.getElementById("arr-toggle").addEventListener("change", (e) => { S.showArrival = e.target.checked; LiveView.update(); });
     copilotBind(); scnBind();
-    document.getElementById("map").addEventListener("click", scnMapClick);
-    document.querySelector(".rail").classList.toggle("scn-open", SCN.open);
+    const cv = document.getElementById("map");
+    cv.addEventListener("click", scnMapClick); cv.addEventListener("dblclick", scnMapDbl);
+    cv.addEventListener("mousedown", scnMapDown); cv.addEventListener("mousemove", scnMapMove); window.addEventListener("mouseup", scnMapUp);
+    document.getElementById("btn-builder").addEventListener("click", () => { SCN.open = !SCN.open; if (!SCN.open) { SCN.tool = null; SCN.draft = []; } scnRefresh(); });
     LiveView.update(true);
   },
   update(full) {
     const rp = activeReplay();
     if (!rp) return;
     const fr = rp.frames[S.fi];
-    renderMap(document.getElementById("map"), { replay: rp, fi: S.fi, showRisk: S.showRisk, ignitions: SCN.ign, pulse: performance.now() / 1000 });
+    renderMap(document.getElementById("map"), { replay: rp, fi: S.fi, showRisk: S.showRisk, showArrival: !!S.showArrival, builder: SCN.open || SCN.whatIf || SCN.ign.length || SCN.polys.length || SCN.lines.length ? scnBuilderView() : null, pulse: performance.now() / 1000 });
     if (rp._riskMax === undefined) {
       let mx = 0;
       for (const row of (fr.risk || rp.grid_static.ignition_prob || [])) for (const v of row) if (v > mx) mx = v;
@@ -30,6 +33,7 @@ const LiveView = {
       rt.disabled = mx <= 0; rt.parentElement.title = mx <= 0 ? "This replay carries no risk values" : "";
       rt.parentElement.lastChild.textContent = mx <= 0 ? " Risk overlay (no risk values in this replay)" : " Risk overlay";
     }
+    document.getElementById("arr-wrap").style.display = rp.grid_static.arrival ? "" : "none"; /* hook: appears once the backend ships grid_static.arrival */
     const c = fireCounts(fr);
     document.getElementById("ov-counts").innerHTML = '<b>' + clock(fr.t) + "</b> \u00B7 " + c.burning + " burning \u00B7 " + num(c.burning + c.burnt, 0) + " ha affected";
     const wf = document.getElementById("ov-whatif");
@@ -43,9 +47,10 @@ const LiveView = {
       const meta = S.runs.find((r) => r.run_id === S.runId);
       const gr = S.replays[(runEntry("baseline_greedy", runWeather(S.runId)) || {}).run_id];
       const isBase = rp.meta.scenario === "baseline_greedy";
+      const sg = SCN.whatIf && SCN.set && SCN.set.baseline_greedy && S.replays[SCN.set.baseline_greedy];
       const st = SCN.whatIf && S.replays[SCN.storedId];
-      document.getElementById("m-cards").innerHTML = st ? metricCards(rp.metrics, st.metrics, false, "stored") : metricCards(rp.metrics, gr && gr.metrics, isBase);
-      document.getElementById("m-sub").textContent = (SCN.whatIf ? "what-if" : "final") + ", seed " + rp.meta.seed + " \u00B7 " + (SCEN[rp.meta.scenario] || rp.meta.scenario);
+      document.getElementById("m-cards").innerHTML = sg ? metricCards(rp.metrics, sg.metrics, rp.meta.scenario === "baseline_greedy") : st ? metricCards(rp.metrics, st.metrics, false, "stored") : metricCards(rp.metrics, gr && gr.metrics, isBase);
+      document.getElementById("m-sub").textContent = (SCN.whatIf ? "what-if, live preview" : "final") + ", seed " + rp.meta.seed + " \u00B7 " + (SCEN[rp.meta.scenario] || rp.meta.scenario);
       document.getElementById("map-sub").textContent = (meta && meta.weather_mode === "wind_shift" ? "Wind-shift scenario" : "Steady wind") + " \u00B7 64\u00D764 \u00B7 100 m cells \u00B7 10 min steps";
       LiveView._cards = true;
     }
