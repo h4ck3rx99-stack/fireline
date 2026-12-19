@@ -1,0 +1,8 @@
+.env
+runs/
+data/processed/
+node_modules/
+web/dist/
+__pycache__/
+.venv/
+*.tgz
