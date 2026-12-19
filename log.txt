@@ -19,3 +19,5 @@
 2026-12-19 [PHYSICS] DONE: 5 commits, sim/ + physics.yaml only, 47 tests pass (lead-verified). 300 steps ~0.14 s. Calibration pending real FIRMS (synthetic self-check only). Spread aggressive: ~2300 ha/12 h at 5 m/s on testworld.
 2026-12-19 [ML] DONE: 3 commits, model/ only, 22 tests pass (lead-verified). Synthetic-only metrics (spatial AUC 0.61, temporal AUC 0.84). Real-data loader expects data/processed/{wide_features.csv|load_wide_features, fires.csv, daily_weather.csv}. History features excluded (label leak in testworld).
 2026-12-19 [LEAD] DECISION: physics too fast (~2400 ha/12h at 2 m/s). Sent physics back to tune to ROS targets (no-wind 0.1-0.2 km/h, 5 m/s head 0.6-1.2 km/h, 12h 150-800 ha) pending FIRMS calibration. Physics merge on hold.
+2026-12-19 [DATA] DONE: 3 commits, 18 tests pass (lead-verified). Wide terrain 892x1097 @100 m (3,902 DEM voids filled), weather 2018-01-01..2026-12-19, FIRMS 13,718 raw -> 8,542 after cross-sat dedup (5,176 removed) -> 7,463 after low-conf (1,075) + non-veg (4); 145 in sim grid.
+2026-12-19 [LEAD] MERGED agent/data -> main; full suite 18 passed; real ingest OK.
