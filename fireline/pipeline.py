@@ -71,6 +71,8 @@ def main() -> None:
     from fireline.eval import runner
     s1 = _stage("eval_steady", lambda: runner.evaluate(world, a.raw, a.n_seeds, a.run), log)
     s2 = _stage("eval_wind_shift", lambda: runner.evaluate(world, a.raw, a.n_seeds, a.run, shift=True), log)
+    from fireline.eval import report
+    _stage("report", lambda: report.build(a.run), log)
     for s in (s1, s2):
         if s:
             print(runner.format_table(s))

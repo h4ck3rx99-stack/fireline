@@ -65,6 +65,17 @@ def load_world(world: str, raw: str | None, seed: int = 0) -> tuple[GridState, l
         weather = ingest.load_weather(Path(raw))
     except Exception:  # noqa: BLE001
         weather = None
+    grid.meta["ignition_source"] = "data_prior"
+    try:  # ML risk layer, if a trained model exists
+        from fireline.model import predict
+        risk = predict(grid, (weather or [])[:36] or None)
+        ip = np.asarray(risk.ignition_prob, np.float32)
+        if ip.shape == grid.shape and np.isfinite(ip).all() and ip.max() > 0:
+            grid.ignition_prob = np.clip(ip, 0, 1).astype(np.float32)
+            grid.ignition_prob[~grid.burnable] = 0
+            grid.meta["ignition_source"] = "fireline.model.predict"
+    except Exception as e:  # noqa: BLE001
+        grid.meta["ignition_source_error"] = f"{type(e).__name__}: {e}"
     return grid, weather
 
 

@@ -91,3 +91,11 @@ def test_situation_summary_json():
     json.dumps(s)
     assert s["fire"]["burning_cells"] == 1 and s["wind"]["from"] == "W" and len(s["top_risk_zones"]) <= 5
     assert s["assignments"][0]["zone"] == "A1"
+
+
+def test_report_table(tmp_path):
+    from fireline.eval import report
+    R.evaluate("test", None, n_seeds=3, run="r", out_root=str(tmp_path), quiet=True)
+    md = report.build("r", str(tmp_path))
+    assert "Burned area (ha)" in md and "Paired opt" in md and "±" in md
+    assert (tmp_path / "r" / "comparison.md").exists()
