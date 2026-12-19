@@ -2,24 +2,26 @@
 const LiveView = {
   mount(root) {
     root.innerHTML = '<div class="live"><div class="map-col"><div class="map-wrap" id="map-wrap"><canvas id="map"></canvas>' +
-      '<div class="ov tl" id="ov-counts"></div><div class="ov tr" id="ov-wind"></div>' +
+      '<div class="ov tl" id="ov-counts"></div><div class="ov tc" id="ov-whatif"></div><div class="ov tr" id="ov-wind"></div>' +
       '<div class="ov bl legend"><div><i class="sw" style="background:#FF6A1A"></i>Burning</div><div><i class="sw" style="background:#2A2522;border:1px solid #555"></i>Burnt</div>' +
       '<div><i class="sw" style="background:#3FD0E0"></i>Firebreak / wet line</div><div><i class="sw" style="background:#2c4a68"></i>Water</div><div><i class="sw" style="background:#F0B429"></i>Risk overlay</div></div>' +
       '<div class="ov br" id="ov-scale"><div class="scalebar" id="scalebar"></div><div>1 km</div></div></div>' +
       '<div class="map-tools"><label class="chk"><input type="checkbox" id="risk-toggle"> Risk overlay</label><span class="muted" id="map-sub"></span></div></div>' +
       '<div class="rail"><section class="panel"><div class="panel-h"><h2>Live metrics</h2><span class="muted" id="m-sub"></span></div><div class="cards" id="m-cards"></div></section>' +
-      '<section class="panel units"><div class="panel-h"><h2>Units</h2></div><div id="u-rows"></div></section>' + copilotHtml() + "</div></div>";
+      '<section class="panel units"><div class="panel-h"><h2>Units</h2></div><div id="u-rows"></div></section>' + scenarioHtml() + copilotHtml() + "</div></div>";
     const rt = document.getElementById("risk-toggle");
     rt.checked = S.showRisk;
     rt.addEventListener("change", () => { S.showRisk = rt.checked; LiveView.update(); });
-    copilotBind();
+    copilotBind(); scnBind();
+    document.getElementById("map").addEventListener("click", scnMapClick);
+    document.querySelector(".rail").classList.toggle("scn-open", SCN.open);
     LiveView.update(true);
   },
   update(full) {
     const rp = activeReplay();
     if (!rp) return;
     const fr = rp.frames[S.fi];
-    renderMap(document.getElementById("map"), { replay: rp, fi: S.fi, showRisk: S.showRisk, pulse: performance.now() / 1000 });
+    renderMap(document.getElementById("map"), { replay: rp, fi: S.fi, showRisk: S.showRisk, ignitions: SCN.ign, pulse: performance.now() / 1000 });
     if (rp._riskMax === undefined) {
       let mx = 0;
       for (const row of (fr.risk || rp.grid_static.ignition_prob || [])) for (const v of row) if (v > mx) mx = v;
@@ -30,6 +32,9 @@ const LiveView = {
     }
     const c = fireCounts(fr);
     document.getElementById("ov-counts").innerHTML = '<b>' + clock(fr.t) + "</b> \u00B7 " + c.burning + " burning \u00B7 " + num(c.burning + c.burnt, 0) + " ha affected";
+    const wf = document.getElementById("ov-whatif");
+    wf.style.display = SCN.whatIf ? "" : "none";
+    wf.innerHTML = SCN.whatIf ? "<b>WHAT-IF RUN</b> \u00B7 not the stored run" : "";
     const w = windAt(rp, S.fi, runWeather(S.runId));
     document.getElementById("ov-wind").innerHTML = w ? windSvg(w.dir) + '<div><b>' + num(w.speed, 1) + " m/s</b><br>from " + compass(w.dir) + " " + Math.round(w.dir) + "\u00B0</div>" : "";
     const sb = document.getElementById("scalebar");
@@ -38,8 +43,9 @@ const LiveView = {
       const meta = S.runs.find((r) => r.run_id === S.runId);
       const gr = S.replays[(runEntry("baseline_greedy", runWeather(S.runId)) || {}).run_id];
       const isBase = rp.meta.scenario === "baseline_greedy";
-      document.getElementById("m-cards").innerHTML = metricCards(rp.metrics, gr && gr.metrics, isBase);
-      document.getElementById("m-sub").textContent = "final, seed " + rp.meta.seed + " \u00B7 " + (SCEN[rp.meta.scenario] || rp.meta.scenario);
+      const st = SCN.whatIf && S.replays[SCN.storedId];
+      document.getElementById("m-cards").innerHTML = st ? metricCards(rp.metrics, st.metrics, false, "stored") : metricCards(rp.metrics, gr && gr.metrics, isBase);
+      document.getElementById("m-sub").textContent = (SCN.whatIf ? "what-if" : "final") + ", seed " + rp.meta.seed + " \u00B7 " + (SCEN[rp.meta.scenario] || rp.meta.scenario);
       document.getElementById("map-sub").textContent = (meta && meta.weather_mode === "wind_shift" ? "Wind-shift scenario" : "Steady wind") + " \u00B7 64\u00D764 \u00B7 100 m cells \u00B7 10 min steps";
       LiveView._cards = true;
     }

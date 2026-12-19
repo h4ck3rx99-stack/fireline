@@ -69,17 +69,18 @@ function fireCounts(frame) {
   return { burning, burnt, supp };
 }
 
-function deltaHtml(val, base, isBase) {
-  if (isBase) return '<span class="delta flat">greedy baseline</span>';
-  if (base === null || base === undefined || !base) return '<span class="delta flat">vs greedy: n/a</span>';
+function deltaHtml(val, base, isBase, lab) {
+  lab = lab || "greedy";
+  if (isBase) return '<span class="delta flat">' + lab + ' baseline</span>';
+  if (base === null || base === undefined || !base) return '<span class="delta flat">vs ' + lab + ': n/a</span>';
   const pct = ((val - base) / base) * 100;
-  if (Math.abs(pct) < 0.5) return '<span class="delta flat">vs greedy: 0%</span>';
-  return '<span class="delta ' + (pct < 0 ? "good" : "bad") + '">' + (pct < 0 ? "\u25BC " : "\u25B2 ") + num(Math.abs(pct), 0) + "% vs greedy</span>";
+  if (Math.abs(pct) < 0.5) return '<span class="delta flat">vs ' + lab + ': 0%</span>';
+  return '<span class="delta ' + (pct < 0 ? "good" : "bad") + '">' + (pct < 0 ? "\u25BC " : "\u25B2 ") + num(Math.abs(pct), 0) + "% vs " + lab + "</span>";
 }
-function metricCards(m, base, isBase) {
+function metricCards(m, base, isBase, lab) {
   return CARD_KEYS.map(([k, label, d]) =>
     '<div class="card"><div class="lbl">' + label + '</div><div class="big">' + num(m && m[k], d) + "</div>" +
-    deltaHtml(m && m[k], base && base[k], isBase) + "</div>").join("");
+    deltaHtml(m && m[k], base && base[k], isBase, lab) + "</div>").join("");
 }
 
 function windSvg(dir) {

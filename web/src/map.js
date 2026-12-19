@@ -159,6 +159,10 @@ function renderMap(canvas, o) {
     for (const [r, c] of burning) ctx.fillRect(c * cell + ins, r * cell + ins, cell - 2 * ins, cell - 2 * ins);
   }
 
+  if (o.ignitions) for (const [ix, iy] of o.ignitions) {
+    ctx.beginPath(); ctx.arc((ix + 0.5) * cell, (iy + 0.5) * cell, Math.max(5, cell * 0.8), 0, 6.2832);
+    ctx.lineWidth = 2; ctx.strokeStyle = "#FF6A1A"; ctx.stroke();
+  }
   // trails: last 6 steps
   const trails = {};
   for (let i = Math.max(0, fi - 6); i <= fi; i++) for (const u of replay.frames[i].units) (trails[u.id] = trails[u.id] || []).push([u.x, u.y]);

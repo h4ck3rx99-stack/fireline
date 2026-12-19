@@ -31,7 +31,9 @@ function syncTopbar() {
     const seeds = [...new Set(S.runs.map((r) => r.seed))];
     document.getElementById("sel-seed").innerHTML = seeds.map((s) => '<option>Seed ' + s + "</option>").join("");
   }
-  if (rp) sc.value = rp.meta.scenario + "|" + runWeather(S.runId);
+  const wo = sc.querySelector("option[value='__wi']"); if (wo) wo.remove();
+  if (rp && typeof SCN !== "undefined" && SCN.whatIf) { sc.insertAdjacentHTML("beforeend", '<option value="__wi">What-if run</option>'); sc.value = "__wi"; }
+  else if (rp) sc.value = rp.meta.scenario + "|" + runWeather(S.runId);
   document.getElementById("sel-speed").value = String(S.speed);
   const sr = document.getElementById("scrub"); sr.max = Math.max(0, nFrames() - 1); sr.value = S.fi;
   const t = rp ? rp.frames[Math.min(S.fi, rp.frames.length - 1)].t : 0;
@@ -67,7 +69,8 @@ function bind() {
   document.getElementById("scrub").addEventListener("input", (e) => { S.fi = +e.target.value; frame(); });
   document.getElementById("sel-speed").addEventListener("change", (e) => { S.speed = +e.target.value; if (S.playing) setPlaying(true); });
   document.getElementById("sel-scen").addEventListener("change", async (e) => {
-    const [s, w] = e.target.value.split("|"); const r = runEntry(s, w); S.weather = w;
+    if (e.target.value === "__wi") return;
+    const [s, w] = e.target.value.split("|"); SCN.whatIf = null; SCN.ign = []; const r = runEntry(s, w); S.weather = w;
     if (r) { await selectRun(r.run_id); S.sitrep = null; await showTab("live"); }
   });
   window.addEventListener("keydown", (e) => {
@@ -99,7 +102,11 @@ async function boot() {
     S.cleaning = cl.status === "fulfilled" ? (cl.value.report || (cl.value.terrain_cleaning ? cl.value : null)) : null;
     S.adaption = aq.status === "fulfilled" ? aq.value : { status: "unavailable" };
   } catch (e) { S.online = false; }
+  if (h.p.get("scn") === "1") SCN.open = true;
+  if (h.p.get("ign")) SCN.ign = h.p.get("ign").split(";").map((q) => q.split(",").map(Number));
+  if (h.p.get("ws")) { scnSeed(); SCN.wind_speed_ms = +h.p.get("ws"); SCN.wind_dir_deg = +(h.p.get("wd") || 270); SCN.shift_at = h.p.get("ss") || ""; }
   await showTab(S.tab);
+  if (h.p.get("run") === "1") { await scnRun(); if (h.p.get("t")) { S.fi = +h.p.get("t"); frame(); } }
   if (h.p.get("play") === "1") setPlaying(true);
 }
 boot();

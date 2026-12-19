@@ -14,6 +14,7 @@ const ENTRY_ORDER = [
   "ui.js",
   "map.js",
   "copilot.js",
+  "scenario.js",
   "live.js",
   "compare.js",
   "results.js",
