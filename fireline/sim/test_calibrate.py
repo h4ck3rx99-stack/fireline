@@ -210,10 +210,10 @@ def test_write_param_yaml_preserves_comments_and_round_trips(tmp_path):
     got = engine.load_params(dst)
     assert got["p_h"] == pytest.approx(0.27) and got["c1"] == pytest.approx(0.07)
     assert got["c2"] == pytest.approx(0.11) and got["a"] == pytest.approx(0.06)
-    assert got["moist_exp"] == 1.5 and got["burn_steps_TREE"] == 5
+    assert got["moist_exp"] == 1.5 and got["burn_steps_TREE"] == 10
     assert before != after
     # the module-level config is untouched by writing to tmp_path
-    assert engine.load_params()["p_h"] == 0.18
+    assert engine.load_params()["p_h"] == 0.028
 
 
 def test_write_param_yaml_inserts_missing_keys(tmp_path):
@@ -308,7 +308,7 @@ def test_calibrate_real_path_with_stubbed_loader(tmp_path, monkeypatch):
     for k, v in report["best_params"].items():
         assert updated[k] == pytest.approx(v)
     engine.reload_params()          # drop the cache after the tmp write
-    assert engine.load_params()["p_h"] == 0.18
+    assert engine.load_params()["p_h"] == 0.028
 
 
 def test_main_cli_synthetic(tmp_path, capsys):

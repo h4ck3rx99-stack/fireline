@@ -3,6 +3,7 @@
     python -m fireline.sim.calibrate                 # real FIRMS detections if available, else self-check
     python -m fireline.sim.calibrate --synthetic     # force the synthetic self-check, never edits yaml
     python -m fireline.sim.calibrate --no-write      # score only
+    python -m fireline.sim.calibrate --ros           # measure default params vs ROS targets -> runs/calibration.json
 
 Data sources (canonical interfaces only; no raw dataset column names live here):
   * fires:   data/processed/fires.csv with FIRE_COLUMNS, or fireline.data.ingest.load_fires
@@ -42,6 +43,7 @@ from fireline.sim import engine
 __all__ = [
     "FireEvent", "events_from_fires", "synthetic_events", "evaluate", "search",
     "calibrate", "write_param_yaml", "dilate", "erode", "iou", "main",
+    "measure_ros", "ros_report", "ROS_TARGETS",
 ]
 
 REPO = Path(__file__).resolve().parents[2]
@@ -49,18 +51,31 @@ DEFAULT_RAW = REPO / "data" / "raw"
 DEFAULT_FIRES = REPO / "data" / "processed" / "fires.csv"
 DEFAULT_OUT = REPO / "runs" / "calibration.json"
 
+# Ordered around the physically plausible Nilgiris regime (see ROS targets below / HANDOFF).
 SEARCH_GRID: dict[str, tuple[float, ...]] = {
-    "p_h": (0.06, 0.10, 0.15, 0.22, 0.32, 0.45),
-    "c1": (0.0, 0.02, 0.04, 0.06, 0.09, 0.13),
-    "c2": (0.0, 0.05, 0.09, 0.14, 0.20, 0.28),
-    "a": (0.0, 0.02, 0.035, 0.055, 0.08, 0.12),
+    "p_h": (0.012, 0.020, 0.028, 0.038, 0.055, 0.08),
+    "c1": (0.25, 0.40, 0.52, 0.62, 0.75, 0.90),
+    "c2": (0.45, 0.65, 0.80, 0.95, 1.15),
+    "a": (0.0, 0.03, 0.06, 0.09, 0.14),
 }
 
 # Dry-season Ooty afternoon, used only when no weather series is available.
 DEFAULT_WEATHER = Weather(wind_speed_ms=4.0, wind_dir_deg=270.0, temp_c=26.0, rh_pct=35.0)
 
-# Synthetic ground truth for the self-check (not the shipped defaults, so recovery is a test).
-SYNTHETIC_TRUTH = {"p_h": 0.26, "c1": 0.05, "c2": 0.12, "a": 0.05}
+# Synthetic ground truth for the self-check: deliberately NOT the shipped defaults, but in the
+# same plausible regime, so recovery is a real test.
+SYNTHETIC_TRUTH = {"p_h": 0.034, "c1": 0.52, "c2": 0.78, "a": 0.07}
+
+# Rate-of-spread targets for the DEFAULT parameters (requested by the lead; locked by tests).
+# 1 cell per 10-min step = 100 m / (1/6 h) = 0.6 km/h.
+CELL_KMH = 100.0 / (DT_MIN / 60.0) / 1000.0
+ROS_TARGETS: dict[str, Any] = {
+    "flat_grass_no_wind_radial_kmh": [0.1, 0.2],
+    "flat_grass_5ms_head_kmh": [0.6, 1.2],
+    "flat_grass_5ms_backing_kmh_max": 0.1,
+    "tree_slower_than_grass": True,
+    "hills_seeds_0_4_72steps_5ms_median_ha": [150, 800],
+}
 
 
 # ------------------------------------------------------------------ events
@@ -534,9 +549,168 @@ def calibrate(
     return report
 
 
+# ------------------------------------------------------------------ ROS targets report
+def _ros_radial_slope(params: Mapping[str, float] | None, fuel: int | None, seed: int,
+                      steps: int = 80, x: int = 32, y: int = 32) -> float:
+    """No-wind radial spread rate (cells/step) from mean cardinal burned extent."""
+    from fireline import testworld as tw
+
+    g = tw.make_grid(0, "flat")
+    if fuel is not None:
+        g.fuel_class[:] = int(fuel)
+    g.state[y, x] = CellState.BURNING
+    g.burn_steps_left[y, x] = 0            # engine gives the fuel class's full duration
+    w = tw.make_weather(steps, seed=0, wind_speed_ms=0.0, wind_dir_deg=270.0)
+    states = engine.run(g, w, steps, seed=seed, params=params)
+    ts = list(range(10, 51))
+    rs: list[float] = []
+    for t in ts:
+        ys, xs = np.nonzero(np.isin(states[t], (CellState.BURNING, CellState.BURNT)))
+        if xs.size == 0:
+            rs.append(0.0)
+            continue
+        rs.append(float(np.mean([xs.max() - x, x - xs.min(), ys.max() - y, y - ys.min()])))
+    return float(np.polyfit(np.asarray(ts, float), np.asarray(rs, float), 1)[0])
+
+
+def _ros_wind_rates(params: Mapping[str, float] | None, fuel: int | None, seed: int,
+                    steps: int = 60, x: int = 32, y: int = 32) -> tuple[float, float]:
+    """(head, backing) spread rates (cells/step) with 5 m/s wind FROM the west."""
+    from fireline import testworld as tw
+
+    g = tw.make_grid(0, "flat")
+    if fuel is not None:
+        g.fuel_class[:] = int(fuel)
+    g.state[y, x] = CellState.BURNING
+    g.burn_steps_left[y, x] = 0
+    w = tw.make_weather(steps, seed=0, wind_speed_ms=5.0, wind_dir_deg=270.0)
+    states = engine.run(g, w, steps, seed=seed, params=params)
+    head, back = [], []
+    for t in range(steps + 1):
+        ys, xs = np.nonzero(np.isin(states[t], (CellState.BURNING, CellState.BURNT)))
+        head.append(float(xs.max() - x) if xs.size else 0.0)
+        back.append(float(x - xs.min()) if xs.size else 0.0)
+    return (float(np.polyfit(np.arange(3, 31), np.asarray(head[3:31]), 1)[0]),
+            float(np.polyfit(np.arange(10, 61), np.asarray(back[10:61]), 1)[0]))
+
+
+def measure_ros(params: Mapping[str, float] | None = None, seeds: Sequence[int] = (0, 1, 2, 3, 4),
+                hills_steps: int = 72) -> dict[str, Any]:
+    """Measure the ROS sanity targets on testworld flat/hills grids (default params if None)."""
+    from fireline import testworld as tw
+    from fireline.contracts import FuelClass
+
+    seeds = [int(s) for s in seeds]
+    grass_nw = [_ros_radial_slope(params, None, s) for s in seeds]
+    tree_nw = [_ros_radial_slope(params, int(FuelClass.TREE), s) for s in seeds]
+    gw = [_ros_wind_rates(params, None, s) for s in seeds]
+    tw_ = [_ros_wind_rates(params, int(FuelClass.TREE), s) for s in seeds]
+    ha: list[int] = []
+    for s in seeds:
+        g = tw.ignite(tw.make_grid(0, "hills"), seed=s)
+        w = tw.make_weather(hills_steps, seed=s, wind_speed_ms=5.0)
+        states = engine.run(g, w, hills_steps, seed=s, params=params)
+        ha.append(int(np.isin(states[-1], (CellState.BURNING, CellState.BURNT)).sum()))
+    grass_speed = float(np.mean(grass_nw))
+    tree_speed = float(np.mean(tree_nw))
+    head = float(np.mean([h for h, _ in gw]))
+    back = float(np.mean([b for _, b in gw]))
+    tree_head = float(np.mean([h for h, _ in tw_]))
+    measured: dict[str, Any] = {
+        "seeds": seeds,
+        "flat_grass_no_wind_radial_cells_per_step": round(grass_speed, 4),
+        "flat_grass_no_wind_radial_kmh": round(grass_speed * CELL_KMH, 4),
+        "flat_grass_no_wind_steps_per_cell": round(1.0 / grass_speed, 3) if grass_speed > 0 else None,
+        "flat_grass_5ms_head_cells_per_step": round(head, 4),
+        "flat_grass_5ms_head_kmh": round(head * CELL_KMH, 4),
+        "flat_grass_5ms_backing_cells_per_step": round(back, 4),
+        "flat_grass_5ms_backing_kmh": round(back * CELL_KMH, 4),
+        "flat_tree_no_wind_radial_cells_per_step": round(tree_speed, 4),
+        "flat_tree_no_wind_radial_kmh": round(tree_speed * CELL_KMH, 4),
+        "flat_tree_5ms_head_cells_per_step": round(tree_head, 4),
+        "flat_tree_5ms_head_kmh": round(tree_head * CELL_KMH, 4),
+        "hills_72steps_5ms_ha_by_seed": ha,
+        "hills_median_ha": float(np.median(ha)) if ha else 0.0,
+        "per_seed": {
+            "grass_no_wind_cells_per_step": [round(v, 4) for v in grass_nw],
+            "tree_no_wind_cells_per_step": [round(v, 4) for v in tree_nw],
+            "grass_5ms_head_cells_per_step": [round(h, 4) for h, _ in gw],
+            "grass_5ms_backing_cells_per_step": [round(b, 4) for _, b in gw],
+            "tree_5ms_head_cells_per_step": [round(h, 4) for h, _ in tw_],
+            "hills_ha": ha,
+        },
+    }
+    g_kmh = measured["flat_grass_no_wind_radial_kmh"]
+    h_kmh = measured["flat_grass_5ms_head_kmh"]
+    b_kmh = measured["flat_grass_5ms_backing_kmh"]
+    t_kmh = measured["flat_tree_no_wind_radial_kmh"]
+    med = measured["hills_median_ha"]
+    checks = {
+        "no_wind_radial_in_range": ROS_TARGETS["flat_grass_no_wind_radial_kmh"][0] <= g_kmh <= ROS_TARGETS["flat_grass_no_wind_radial_kmh"][1],
+        "head_in_range": ROS_TARGETS["flat_grass_5ms_head_kmh"][0] - 1e-6 <= h_kmh <= ROS_TARGETS["flat_grass_5ms_head_kmh"][1],
+        "backing_below_max": b_kmh < ROS_TARGETS["flat_grass_5ms_backing_kmh_max"],
+        "tree_slower_than_grass": (t_kmh < g_kmh) and (tree_head <= head + 1e-9),
+        "hills_median_in_range": ROS_TARGETS["hills_seeds_0_4_72steps_5ms_median_ha"][0] <= med <= ROS_TARGETS["hills_seeds_0_4_72steps_5ms_median_ha"][1],
+    }
+    measured["checks"] = checks
+    measured["passed"] = bool(all(checks.values()))
+    return measured
+
+
+def ros_report(physics_path: Path | str = engine.PARAMS_PATH,
+               out_path: Path | str = DEFAULT_OUT,
+               params: Mapping[str, float] | None = None,
+               verbose: bool = True) -> dict[str, Any]:
+    """Measure the default (or supplied) params against ROS_TARGETS and write the report."""
+    t0 = time.perf_counter()
+    physics_path, out_path = Path(physics_path), Path(out_path)
+    chosen_all = engine.load_params(physics_path)
+    if params is None:
+        params = chosen_all
+    measured = measure_ros(params)
+    chosen_keys = [k for k in chosen_all if k in (
+        "p_h", "c1", "c2", "a", "moist_exp", "p_den_scale",
+        "p_veg_GRASS", "p_veg_SHRUB", "p_veg_TREE", "p_veg_CROP", "p_veg_WETLAND",
+        "burn_steps_GRASS", "burn_steps_SHRUB", "burn_steps_TREE",
+        "burn_steps_CROP", "burn_steps_WETLAND",
+    )]
+    report: dict[str, Any] = {
+        "generated_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "source": "ros_targets",
+        "objective": "default physics params match plausible Nilgiris rate-of-spread and 72-step burned area",
+        "params": {k: float(chosen_all[k]) for k in chosen_keys},
+        "targets": ROS_TARGETS,
+        "cell_kmh": CELL_KMH,
+        "measured": measured,
+        "passed": measured["passed"],
+        "physics_yaml": str(physics_path),
+        "notes": [
+            "ROS measured from burned extent along the wind axis (flat grass/tree, wind FROM west)",
+            "hills = testworld.make_grid(0,'hills'), tw.ignite(seed), 5 m/s wind, 72 steps, 1 cell = 1 ha",
+            "no-wind radial and tree/grass rates are means over seeds 0..4",
+        ],
+        "elapsed_s": round(time.perf_counter() - t0, 3),
+    }
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    if verbose:
+        m = measured
+        print(f"ROS targets [{report['source']}] passed={report['passed']}: "
+              f"grass nw {m['flat_grass_no_wind_radial_kmh']:.3f} km/h "
+              f"({m['flat_grass_no_wind_steps_per_cell']} steps/cell), "
+              f"5 m/s head {m['flat_grass_5ms_head_kmh']:.3f} km/h "
+              f"backing {m['flat_grass_5ms_backing_kmh']:.3f} km/h, "
+              f"tree nw {m['flat_tree_no_wind_radial_kmh']:.3f} km/h, "
+              f"hills median {m['hills_median_ha']:.0f} ha {m['hills_72steps_5ms_ha_by_seed']}")
+        print(f"  wrote {out_path} ({report['elapsed_s']:.1f}s)")
+    return report
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Calibrate FIRELINE physics params (p_h, c1, c2, a).")
     ap.add_argument("--synthetic", action="store_true", help="force the synthetic self-check")
+    ap.add_argument("--ros", action="store_true",
+                    help="measure the default params against ROS targets (source: ros_targets)")
     ap.add_argument("--raw", default=str(DEFAULT_RAW))
     ap.add_argument("--fires", default=str(DEFAULT_FIRES))
     ap.add_argument("--physics", default=str(engine.PARAMS_PATH))
@@ -549,6 +723,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--no-write", dest="write", action="store_false")
     ap.add_argument("--quiet", action="store_true")
     a = ap.parse_args(argv)
+    if a.ros:
+        ros_report(physics_path=a.physics, out_path=a.out, verbose=not a.quiet)
+        return 0
     calibrate(
         mode="synthetic" if a.synthetic else "auto", raw_dir=a.raw, fires_path=a.fires,
         physics_path=a.physics, out_path=a.out, steps=a.steps, max_events=a.max_events,

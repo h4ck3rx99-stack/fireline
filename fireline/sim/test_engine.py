@@ -244,11 +244,11 @@ def test_burn_duration_per_fuel_class():
         first_burnt = next(i for i, s in enumerate(states) if s[32, 32] == BURNT)
         return first_burnt
 
-    assert lifetime(FuelClass.GRASS) == 2
-    assert lifetime(FuelClass.SHRUB) == 3
-    assert lifetime(FuelClass.TREE) == 5
-    assert lifetime(FuelClass.CROP) == 2
-    assert lifetime(FuelClass.WETLAND) == 1
+    assert lifetime(FuelClass.GRASS) == 8
+    assert lifetime(FuelClass.SHRUB) == 8
+    assert lifetime(FuelClass.TREE) == 10
+    assert lifetime(FuelClass.CROP) == 6
+    assert lifetime(FuelClass.WETLAND) == 4
 
 
 def test_spotting_off_by_default_and_on_with_strong_wind():
