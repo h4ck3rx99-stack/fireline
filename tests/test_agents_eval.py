@@ -79,3 +79,15 @@ def test_evaluate_smoke(tmp_path):
     assert set(f) == {"t", "state", "units", "risk"} and set(f["units"][0]) == {"id", "type", "x", "y", "action"}
     s2 = R.evaluate("test", None, n_seeds=2, run="t", out_root=str(tmp_path), quiet=True)
     assert s2["scenarios"] == s["scenarios"]  # deterministic
+
+
+def test_situation_summary_json():
+    from fireline.agents.summary import situation_summary
+    g = tw.ignite(tw.make_grid(0), seed=0)
+    units = tw.make_units(g)
+    w = tw.make_weather(1)[0]
+    acts = [Action(units[0].id, ActionKind.FIREBREAK, (10, 10), priority=1.0, reason="test")]
+    s = situation_summary(3, g, w, units, dict(DEFAULT_UNIT_TYPES), acts, prev_burned_ha=0.0)
+    json.dumps(s)
+    assert s["fire"]["burning_cells"] == 1 and s["wind"]["from"] == "W" and len(s["top_risk_zones"]) <= 5
+    assert s["assignments"][0]["zone"] == "A1"
