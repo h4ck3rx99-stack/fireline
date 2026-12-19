@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -30,6 +32,96 @@ def _report_write(report_path: str | Path, report: dict[str, Any]) -> None:
     path.write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
 
 
+def _confidence_values(raw: pd.Series, mapping: dict[str, float]) -> pd.Series:
+    text = raw.astype("string").str.strip().str.lower()
+    result = text.map(mapping)
+    numeric = pd.to_numeric(text, errors="coerce")
+    numeric = numeric.where(numeric <= 1.0, numeric / 100.0)
+    return result.fillna(numeric).fillna(0.0).clip(0, 1)
+
+
+def _transform_series(series: pd.Series, transform: str, table: str, column: str,
+                      confidence_values: dict[str, float] | None = None) -> tuple[pd.Series, int]:
+    """Apply one schema transform and return transformed values plus changed count."""
+    result = series.copy()
+    numeric = None
+    if transform == "identity":
+        pass
+    elif transform == "trim":
+        result = series.astype("string").str.strip()
+    elif transform == "confidence_mapping":
+        result = _confidence_values(series, confidence_values or {})
+    elif transform == "fahrenheit_to_celsius":
+        numeric = pd.to_numeric(series, errors="coerce")
+        result = (numeric - 32.0) * (5.0 / 9.0)
+    elif transform == "kelvin_to_celsius":
+        result = pd.to_numeric(series, errors="coerce") - 273.15
+    elif transform == "percent_to_fraction":
+        result = pd.to_numeric(series, errors="coerce") / 100.0
+    elif transform == "fraction_to_percent":
+        result = pd.to_numeric(series, errors="coerce") * 100.0
+    elif transform in {"mph_to_ms", "knots_to_ms", "kmh_to_ms"}:
+        factors = {"mph_to_ms": 0.44704, "knots_to_ms": 0.5144444444444445,
+                   "kmh_to_ms": 1.0 / 3.6}
+        result = pd.to_numeric(series, errors="coerce") * factors[transform]
+    elif transform.startswith("divide_by_") or transform.startswith("multiply_by_"):
+        operation, factor_text = transform.split("_by_", 1)
+        try:
+            factor = float(factor_text)
+        except ValueError as exc:
+            raise ValueError(f"invalid transform {transform!r} for {table} column {column!r}") from exc
+        numeric = pd.to_numeric(series, errors="coerce")
+        result = numeric / factor if operation == "divide" else numeric * factor
+    elif transform == "wrap_360":
+        result = pd.to_numeric(series, errors="coerce") % 360.0
+    elif transform == "round_to_integer":
+        result = pd.to_numeric(series, errors="coerce").round()
+    elif transform == "nonnegative" or transform == "nonnegative_then_scale_to_step":
+        result = pd.to_numeric(series, errors="coerce").clip(lower=0.0)
+    elif transform == "clip_0_1":
+        result = pd.to_numeric(series, errors="coerce").clip(0.0, 1.0)
+    elif transform == "clip_0_100":
+        result = pd.to_numeric(series, errors="coerce").clip(0.0, 100.0)
+    elif transform == "clip_-500_9000":
+        result = pd.to_numeric(series, errors="coerce").clip(-500.0, 9000.0)
+    elif transform.startswith("clip_"):
+        match = re.fullmatch(r"clip_(-?(?:\d+(?:\.\d*)?|\.\d+))_(-?(?:\d+(?:\.\d*)?|\.\d+))", transform)
+        if not match:
+            raise ValueError(f"invalid transform {transform!r} for {table} column {column!r}")
+        lo, hi = map(float, match.groups())
+        result = pd.to_numeric(series, errors="coerce").clip(lo, hi)
+    else:
+        raise ValueError(f"unknown transform {transform!r} for {table} column {column!r}")
+
+    before_num = pd.to_numeric(series, errors="coerce").to_numpy(dtype=np.float64, na_value=np.nan)
+    after_num = pd.to_numeric(result, errors="coerce").to_numpy(dtype=np.float64, na_value=np.nan)
+    before_missing = pd.isna(series).to_numpy()
+    after_missing = pd.isna(result).to_numpy()
+    both_finite = np.isfinite(before_num) & np.isfinite(after_num)
+    changed = before_missing != after_missing
+    changed |= both_finite & ~np.isclose(before_num, after_num, rtol=1e-9, atol=1e-12)
+    nonnumeric = ~(before_missing | after_missing | both_finite)
+    if nonnumeric.any():
+        before_text = series.astype("string").to_numpy()
+        after_text = result.astype("string").to_numpy()
+        changed |= nonnumeric & (before_text != after_text)
+    return result, int(changed.sum())
+
+
+def _apply_schema_transforms(frame: pd.DataFrame, transforms: dict[str, str], table: str,
+                             confidence_values: dict[str, float] | None = None,
+                             fallback_transforms: dict[str, str] | None = None) -> tuple[pd.DataFrame, dict[str, dict[str, Any]]]:
+    result = frame.copy()
+    log: dict[str, dict[str, Any]] = {}
+    fallbacks = fallback_transforms or {}
+    for column in result.columns:
+        transform = transforms.get(column, fallbacks.get(column, "identity"))
+        result[column], changed = _transform_series(result[column], transform, table,
+                                                     str(column), confidence_values)
+        log[str(column)] = {"transform": transform, "rows": len(result), "values_changed": changed}
+    return result, log
+
+
 def clean_terrain(raw_dir: str | Path, schema_path: str | Path | None = None,
                   report_path: str | Path = "runs/cleaning_report.json") -> pd.DataFrame:
     schema = read_schema(schema_path)
@@ -42,21 +134,39 @@ def clean_terrain(raw_dir: str | Path, schema_path: str | Path | None = None,
     if missing_columns:
         raise ValueError(f"terrain columns missing per schema: {missing_columns}")
     frame = raw[[*wanted.values()]].rename(columns={v: k for k, v in wanted.items()}).copy()
-    prefix = source["fractions_prefix"]
-    fractions = [c for c in raw.columns if c.startswith(prefix)]
-    frame = pd.concat([frame, raw[fractions].reset_index(drop=True)], axis=1)
+    fraction_mapping = spec.get("fraction_columns")
+    if fraction_mapping:
+        missing_fraction_columns = [name for name in fraction_mapping.values() if name not in raw.columns]
+        if missing_fraction_columns:
+            raise ValueError(f"terrain fraction columns missing per schema: {missing_fraction_columns}")
+        fraction_raw = list(fraction_mapping.values())
+        fraction_names = list(fraction_mapping.keys())
+        fractions_frame = raw[fraction_raw].rename(
+            columns={raw_name: canonical for canonical, raw_name in fraction_mapping.items()})
+        frame = pd.concat([frame, fractions_frame.reset_index(drop=True)], axis=1)
+    else:
+        prefix = source.get("fractions_prefix", "")
+        fraction_raw = [c for c in raw.columns if prefix and c.startswith(prefix)]
+        fraction_names = fraction_raw.copy()
+        frame = pd.concat([frame, raw[fraction_raw].reset_index(drop=True)], axis=1)
     before = len(frame)
     frame = frame.drop_duplicates().reset_index(drop=True)
     exact_duplicates = before - len(frame)
-    for col in ("row", "col", "lat", "lon", "elevation_m", "landcover_class", *fractions):
+    for col in ("row", "col", "lat", "lon", "elevation_m", "landcover_class", *fraction_names):
         frame[col] = pd.to_numeric(frame[col], errors="coerce")
+    transforms = spec.get("transforms", {})
+    fraction_fallbacks = {col: transforms.get("fractions_prefix", "identity") for col in fraction_names}
+    frame, transform_log = _apply_schema_transforms(frame, transforms, "terrain",
+                                                     fallback_transforms=fraction_fallbacks)
     missing_before = frame.isna().sum().to_dict()
     bad_index = frame["row"].isna() | frame["col"].isna()
     bad_index |= (frame["row"] < 0) | (frame["row"] >= GRID_N) | (frame["col"] < 0) | (frame["col"] >= GRID_N)
     invalid_index_rows = int(bad_index.sum())
     frame = frame.loc[~bad_index].copy()
-    frame["row"] = frame["row"].round().astype(int)
-    frame["col"] = frame["col"].round().astype(int)
+    for col in ("row", "col"):
+        if (frame[col] % 1 != 0).any():
+            raise ValueError(f"terrain {col} values must be integers; configure round_to_integer in schema")
+        frame[col] = frame[col].astype(int)
     cell_duplicates = int(frame.duplicated(["row", "col"], keep="first").sum())
     frame = frame.drop_duplicates(["row", "col"], keep="first").reset_index(drop=True)
     report = _report_read(report_path)
@@ -66,7 +176,7 @@ def clean_terrain(raw_dir: str | Path, schema_path: str | Path | None = None,
                                   "duplicate_cell_rows_removed": cell_duplicates,
                                   "rows_after": len(frame)}
     spatial_fills = {}
-    spatial_cols = ["lat", "lon", "elevation_m", "landcover_class", *fractions]
+    spatial_cols = ["lat", "lon", "elevation_m", "landcover_class", *fraction_names]
     coords = frame[["row", "col"]].to_numpy(dtype=np.float64)
     for col in spatial_cols:
         missing = frame[col].isna().to_numpy()
@@ -75,7 +185,7 @@ def clean_terrain(raw_dir: str | Path, schema_path: str | Path | None = None,
         if fill_count:
             valid = frame[col].notna().to_numpy()
             if not valid.any():
-                default = 80 if col == "landcover_class" else (0.0 if col.startswith("frac") else np.nan)
+                default = 80 if col == "landcover_class" else (0.0 if col in fraction_names else np.nan)
                 if np.isfinite(default):
                     frame.loc[missing, col] = default
             else:
@@ -90,17 +200,16 @@ def clean_terrain(raw_dir: str | Path, schema_path: str | Path | None = None,
         frame["lon"] = frame["lon"].fillna(0.0)
     if frame["landcover_class"].isna().any():
         frame["landcover_class"] = frame["landcover_class"].fillna(80)
-    elevation_clip_count = int(((frame["elevation_m"] < -500) | (frame["elevation_m"] > 9000)).sum())
-    frame["elevation_m"] = frame["elevation_m"].clip(-500, 9000)
-    frame["landcover_class"] = frame["landcover_class"].round().astype(np.int16)
-    fraction_clipped = {}
-    for c in fractions:
-        fraction_clipped[c] = int(((frame[c] < 0) | (frame[c] > 1)).sum())
-        frame[c] = frame[c].fillna(0).clip(0, 1)
+    frame["landcover_class"] = frame["landcover_class"].astype(np.int16)
+    elevation_out_of_range = int(((frame["elevation_m"] < -500) | (frame["elevation_m"] > 9000)).sum())
+    fraction_out_of_range = {c: int(((frame[c] < 0) | (frame[c] > 1)).sum()) for c in fraction_names}
+    for c in fraction_names:
+        frame[c] = frame[c].fillna(0)
     report["terrain_cleaning"]["spatial_cells_filled_by_column"] = spatial_fills
     report["terrain_cleaning"]["spatial_elevation_cells_filled"] = spatial_fills["elevation_m"]
-    report["terrain_cleaning"]["elevation_out_of_range_cells_clipped"] = elevation_clip_count
-    report["terrain_cleaning"]["fraction_out_of_range_cells_clipped"] = fraction_clipped
+    report["terrain_cleaning"]["transforms_applied"] = transform_log
+    report["terrain_cleaning"]["elevation_out_of_range_after_transform"] = elevation_out_of_range
+    report["terrain_cleaning"]["fraction_out_of_range_after_transform"] = fraction_out_of_range
     report["terrain_cleaning"]["rows_after"] = len(frame)
     _report_write(report_path, report)
     return frame.sort_values(["row", "col"]).reset_index(drop=True)
@@ -116,22 +225,43 @@ def clean_weather(raw_dir: str | Path, schema_path: str | Path | None = None,
     if absent:
         raise ValueError(f"weather columns missing per schema: {absent}")
     df = raw[[*mapping.values()]].rename(columns={v: k for k, v in mapping.items()}).copy()
+    transforms = spec.get("transforms", {})
+    df, transform_log = _apply_schema_transforms(df, transforms, "weather")
+    timezone = spec.get("timezone", "Asia/Kolkata")
     timestamp = pd.to_datetime(df.pop("time"), errors="coerce")
-    if timestamp.dt.tz is None:
-        timestamp = timestamp.dt.tz_localize("Asia/Kolkata", ambiguous="NaT", nonexistent="shift_forward")
-    df.insert(0, "time_utc", timestamp.dt.tz_convert("UTC"))
+    try:
+        if timestamp.dt.tz is None:
+            timestamp = timestamp.dt.tz_localize(timezone, ambiguous="NaT", nonexistent="shift_forward")
+        timestamp = timestamp.dt.tz_convert("UTC")
+    except Exception as exc:
+        raise ValueError(f"invalid weather timezone {timezone!r} from schema") from exc
+    df.insert(0, "time_utc", timestamp)
     dropped_bad_time = int(df["time_utc"].isna().sum())
     df = df.dropna(subset=["time_utc"]).copy()
-    df = df.rename(columns={"wind_kmh": "wind_speed_ms", "gust_kmh": "wind_gust_ms",
-                            "rain_mm_hour": "rain_mm_hour"})
     for col in df.columns:
         if col != "time_utc":
             df[col] = pd.to_numeric(df[col], errors="coerce")
+    required = ("temp_c", "rh_pct", "rain_mm_hour", "wind_speed_ms", "wind_dir_deg",
+                "wind_gust_ms", "soil_moisture", "vpd_kpa")
+    missing_canonical = [col for col in required if col not in df]
+    if missing_canonical:
+        raise ValueError(f"weather schema must map canonical columns: {missing_canonical}")
 
-    # Unit transforms are specified in schema.yaml; canonical units are SI.
-    df["wind_speed_ms"] = df["wind_speed_ms"] / 3.6
-    df["wind_gust_ms"] = df["wind_gust_ms"] / 3.6
-    df["wind_dir_deg"] = df["wind_dir_deg"] % 360.0
+    # Check for likely omitted/wrong unit transforms before physical range clipping.
+    unit_warnings = []
+    temp_median = float(df["temp_c"].median())
+    wind_p99 = float(df["wind_speed_ms"].quantile(0.99))
+    if np.isfinite(temp_median) and temp_median > 45.0:
+        unit_warnings.append({"column": "temp_c", "statistic": "median", "value": temp_median,
+                              "threshold": 45.0, "message": "temperature likely has an unconverted unit"})
+    if np.isfinite(wind_p99) and wind_p99 > 40.0:
+        unit_warnings.append({"column": "wind_speed_ms", "statistic": "p99", "value": wind_p99,
+                              "threshold": 40.0, "message": "wind speed likely has an unconverted unit"})
+    for warning in unit_warnings:
+        warnings.warn(f"UNIT WARNING: {warning['message']} after schema transforms: "
+                      f"{warning['statistic']}={warning['value']:.2f}; check weather.transforms",
+                      RuntimeWarning, stacklevel=2)
+
     clip_counts = {}
     bounds = {"temp_c": (-60.0, 65.0), "rh_pct": (0.0, 100.0),
               "rain_mm_hour": (0.0, 300.0), "wind_speed_ms": (0.0, 80.0),
@@ -169,21 +299,15 @@ def clean_weather(raw_dir: str | Path, schema_path: str | Path | None = None,
     report["weather_cleaning"] = {
         "source_file": spec["file"], "raw_rows": len(raw), "bad_timestamps_removed": dropped_bad_time,
         "exact_duplicate_rows_removed": exact_duplicates, "duplicate_timestamp_rows_collapsed": time_dupes,
-        "unit_conversions": {"wind_kmh_to_ms": len(df), "gust_kmh_to_ms": len(df),
-                             "local_Asia_Kolkata_to_UTC": len(df)},
+        "timezone": {"configured": timezone, "assumed_for_naive_values": timezone,
+                     "canonical": "UTC", "rows_converted": len(df)},
+        "transforms_applied": transform_log,
+        "unit_warnings": unit_warnings,
         "out_of_range_values_clipped": clip_counts, "missing_values_before_impute": missing_before,
         "all_missing_cells_filled_with_default": all_missing_filled, "rows_after": len(df),
         "range_utc": [df.time_utc.min().isoformat(), df.time_utc.max().isoformat()]}
     _report_write(report_path, report)
     return df
-
-
-def _confidence_values(raw: pd.Series, mapping: dict[str, float]) -> pd.Series:
-    text = raw.astype("string").str.strip().str.lower()
-    result = text.map(mapping)
-    numeric = pd.to_numeric(text, errors="coerce")
-    numeric = numeric.where(numeric <= 1.0, numeric / 100.0)
-    return result.fillna(numeric).fillna(0.0).clip(0, 1)
 
 
 def _cross_satellite_dedupe(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
@@ -257,9 +381,11 @@ def load_fires(raw_dir: str | Path, schema_path: str | Path | None = None,
         grid_frame = clean_terrain(raw_dir, schema_path, report_path)
     spec = schema["firms"]
     mapping, conf_mapping = spec["columns"], spec["confidence_values"]
+    transforms = spec.get("transforms", {})
     paths = sorted((Path(raw_dir) / "firms").rglob("*.csv"))
     pieces, file_counts, missing_type_counts = [], {}, {}
     exact_removed_per_file = {}
+    transform_totals: dict[str, dict[str, Any]] = {}
     for path in paths:
         raw = pd.read_csv(path, dtype={mapping["acq_time"]: "string"})
         file_counts[str(path.relative_to(raw_dir))] = len(raw)
@@ -279,14 +405,19 @@ def load_fires(raw_dir: str | Path, schema_path: str | Path | None = None,
             else:
                 raise ValueError(f"FIRMS field {raw_col!r} missing from {path}")
         one = pd.DataFrame(canonical)
+        one, one_transform_log = _apply_schema_transforms(one, transforms, "firms", conf_mapping)
+        for col, record in one_transform_log.items():
+            total = transform_totals.setdefault(col, {"transform": record["transform"],
+                                                       "rows": 0, "values_changed": 0})
+            total["rows"] += record["rows"]
+            total["values_changed"] += record["values_changed"]
         times = one["acq_time"].astype("string").str.replace(r"\.0$", "", regex=True).str.zfill(4)
         one["time_utc"] = pd.to_datetime(one["acq_date"].astype(str) + " " + times,
                                          format="%Y-%m-%d %H%M", utc=True, errors="coerce")
         one["lat"] = pd.to_numeric(one["lat"], errors="coerce")
         one["lon"] = pd.to_numeric(one["lon"], errors="coerce")
-        one["frp"] = pd.to_numeric(one["frp"], errors="coerce").fillna(0).clip(lower=0)
-        one["confidence"] = _confidence_values(one["confidence"], conf_mapping)
-        one["satellite"] = one["satellite"].astype(str).str.strip()
+        one["frp"] = pd.to_numeric(one["frp"], errors="coerce").fillna(0)
+        one["confidence"] = pd.to_numeric(one["confidence"], errors="coerce").fillna(0).clip(0, 1)
         one["type"] = pd.to_numeric(one["type"], errors="coerce").fillna(0).astype(int)
         one["_archive"] = "archive" in path.name.lower()
         one["_file"] = str(path.relative_to(raw_dir))
@@ -373,6 +504,7 @@ def load_fires(raw_dir: str | Path, schema_path: str | Path | None = None,
         "nonvegetation_type_detections_removed": nonveg_removed,
         "missing_nrt_type_values_defaulted_to_vegetation": int(sum(missing_type_counts.values())),
         "missing_type_values_per_file": missing_type_counts,
+        "transforms_applied": transform_totals,
         "final_rows": len(result), "final_in_grid_rows": int(result["in_grid"].sum()),
         "final_wide_rows": int((result["wide_row"] >= 0).sum()),
         "columns": list(result.columns)}
