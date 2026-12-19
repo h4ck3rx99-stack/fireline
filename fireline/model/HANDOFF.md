@@ -90,6 +90,20 @@ ignition rate. On this grid its absolute values are small (mean 0.002523,
 range 0.000647–0.003988 for the run above); preserve them for simulation and use
 a burnable-cell relative color stretch in the UI to make spatial contrast visible.
 
+## Fire arrival map
+
+`arrival.py` estimates cumulative burn probability at 1/3/6 hours using
+`fireline.sim.engine.run`. Each run perturbs the wind direction by up to 10 degrees
+and speed by up to 15 percent. With no explicit ignition cells, one starting cell
+per run is sampled from `grid.ignition_prob` over burnable cells; supplied
+`(row, col)` cells are fixed across runs. Expected arrival is conditional on a
+cell being reached and is infinite when no run reaches it. The capped display
+layer substitutes the simulated horizon for infinite arrival times.
+
+Run `python -m fireline.model.arrival --world raw` to write the four rounded
+layers under `grid_static.arrival` in `runs/arrival/arrival.json`. On the local
+real 64x64 grid, 50 runs over 36 steps completed in 6.70 seconds.
+
 ## FIRMS spread check
 
 The ROS-tuned `fireline.sim.engine` was evaluated against the same 10 of 45
