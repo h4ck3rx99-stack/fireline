@@ -77,6 +77,92 @@ def test_feature_frame_from_grid() -> None:
     assert np.isfinite(df[list(FEATURE_COLS)].to_numpy()).all()
 
 
+@pytest.mark.skipif(not (
+    Path("data/processed/grid.npz").is_file()
+    and Path("data/processed/fires.csv").is_file()
+    and Path("data/raw/wide/wide_terrain.npz").is_file()
+), reason="real processed grid/fires or wide terrain raster not present")
+def test_real_grid_predict_has_spatial_signal_and_matches_wide_raster(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Even base-feature bundles must use wide-raster-aligned inference features."""
+    from fireline.model import inference
+    from fireline.model.apply import load_real_grid
+    from fireline.model.bundle import ModelBundle
+    from fireline.model.ignition import IgnitionBundle
+    from fireline.model.loader import load_fires
+    from fireline.model.yearly import (
+        _fit_lgb, _load_wide_aux, add_grid_yearly_features,
+        load_yearly_month_samples,
+    )
+
+    # The autouse fixture forces testworld for normal unit tests; this one needs
+    # the real local raster and processed detections.
+    monkeypatch.delenv("FIRELINE_MODEL_DATA", raising=False)
+    _load_wide_aux.cache_clear()
+    grid = load_real_grid()
+    from fireline.model.loader import load_training_features
+
+    load_training_features.cache_clear()
+    fb, yearly = load_yearly_month_samples(seed=0)
+    fires = fb.fires if fb.fires is not None else load_fires(0)[0]
+    wide = _load_wide_aux()
+    assert wide is not None
+
+    # Fit the actual LightGBM feature schema on local weighted cell-month rows;
+    # this keeps the integration test independent of ignored model artifacts.
+    y = yearly.rows["label"].to_numpy(np.int8)
+    weights = yearly.rows["sample_weight"].to_numpy(np.float64)
+    feature_cols = ("dist_to_water_m",)
+    x = yearly.rows[list(feature_cols)].to_numpy(np.float32)
+    booster = _fit_lgb(x, y, weights / weights.mean(), feature_cols, seed=0)
+    ignition = IgnitionBundle(
+        booster=booster, feature_cols=feature_cols, model_type="lightgbm")
+
+    timestamp = None  # production's no-timestamp path uses April after latest FIRMS year
+    features = add_grid_yearly_features(
+        feature_frame_from_grid(grid), grid, timestamp_utc=timestamp, fires=fires)
+    std_by_column = features.std(numeric_only=True)
+    print("real-grid inference feature std:", std_by_column.to_dict())
+    assert std_by_column["dist_to_water_m"] > 0, std_by_column.to_dict()
+    assert std_by_column["frac_wc10"] > 0, std_by_column.to_dict()
+
+    class NeutralTemporal:
+        @staticmethod
+        def danger_from_weather(weather, timestamp_utc=None) -> float:
+            return 0.5
+
+        @staticmethod
+        def scale_factor(danger: float) -> float:
+            return 1.0
+
+    bundle = ModelBundle(ignition=ignition, temporal=NeutralTemporal())  # type: ignore[arg-type]
+    monkeypatch.setattr(inference, "load_model", lambda path: bundle)
+    monkeypatch.setattr(
+        inference, "monte_carlo_burn_prob",
+        lambda g, weather, ignition_prob, **kwargs: (
+            {6: np.zeros(g.shape), 18: np.zeros(g.shape), 36: np.zeros(g.shape)},
+            {"n_seeds": 1},
+        ),
+    )
+    risk = inference.predict(grid, make_weather(6, seed=0), seed=0, n_seeds=1)
+
+    coords = np.column_stack((grid.lat.ravel(), grid.lon.ravel())).astype(np.float64)
+    wide_idx = wide["latlon_tree"].query(coords, k=1, return_distance=False)[:, 0]
+    assert len(np.unique(wide_idx)) > 0.95 * len(wide_idx)
+    wide_frame = pd.DataFrame({
+        "dist_to_water_m": np.asarray(wide["dist_to_water_m"])[wide_idx],
+    })
+    wide_output = ignition.predict_proba(wide_frame)
+    mask = grid.burnable.ravel()
+    predicted = risk.ignition_prob.ravel()[mask]
+    reference = wide_output[mask]
+    correlation = float(np.corrcoef(predicted, reference)[0, 1])
+    print(f"real-grid ignition std={predicted.std():.8g}; wide-raster r={correlation:.6f}")
+    assert float(predicted.std()) > 0, std_by_column.to_dict()
+    assert correlation > 0.99, f"grid/wide prediction correlation={correlation:.4f}"
+
+
 def test_spatial_folds_are_blocks() -> None:
     from fireline.model.ignition import spatial_folds
 
@@ -129,6 +215,16 @@ def test_temporal_model() -> None:
     for fac in (0.2, 1.0, 5.0):
         scaled = 1 / (1 + np.exp(-(logit + np.log(fac))))
         assert np.isfinite(scaled).all() and (scaled > 0).all() and (scaled < 1).all()
+
+
+def test_relative_danger_scaling_preserves_rare_cell_differences() -> None:
+    from fireline.model.bundle import _scale_probabilities_by_factor
+
+    p = np.array([2e-6, 4e-6, 8e-6], dtype=np.float32)
+    scaled = _scale_probabilities_by_factor(p, 1.287)
+    expected = p * 1.287 / (1.0 - p + p * 1.287)
+    assert np.allclose(scaled, expected, rtol=1e-6, atol=0.0)
+    assert scaled.std() > 0 and scaled[-1] < 1e-4
 
 
 def test_fallback_sim_contract() -> None:

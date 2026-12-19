@@ -45,6 +45,10 @@ selected under the stated rule.
 | Year/month CV, old features | Logistic | 0.000062010 | 0.6201 | 0.00009321 | 0.000062006 |
 | Year/month CV, new features | **LightGBM (served)** | 0.000062010 | **0.8689** | **0.00039138** | **0.000061993** |
 | Year/month CV, new features | Logistic | 0.000062010 | 0.8222 | 0.00025963 | 0.000061998 |
+| Full year, month-only empirical baseline | Fold-trained monthly fire rate | 0.000062010 | 0.8339 | 0.00021823 | 0.000061999 |
+| Feb-May only, new features | **LightGBM (served)** | 0.000160847 | 0.7400 | 0.00042762 | 0.000160798 |
+| Feb-May only, new features | Logistic | 0.000160847 | 0.6884 | 0.00031579 | 0.000160810 |
+| Full year, new features without month | LightGBM | 0.000062010 | 0.6532 | 0.00011012 | 0.000062005 |
 
 Metrics use 127,757 weighted OOF sample rows representing 82,196,016 cell-month
 exposures (5,097 positive cell-months). New features improve both ranking metrics
@@ -53,13 +57,27 @@ ROC-AUC and PR-AUC, so `predict()` serves LightGBM. Brier scores remain close to
 the event-rate-only reference; probability skill is modest despite the ranking
 gain. The old pooled scores are a context reference, not a like-for-like target.
 
+The month-only baseline reaches 0.8339 ROC-AUC and 0.00021823 PR-AUC; served
+LightGBM adds 0.035 ROC-AUC and raises PR-AUC 1.79x over it for the full year.
+Within Feb-May, LightGBM ROC-AUC is 0.7400, and removing month lowers full-year
+ROC-AUC to 0.6532, showing meaningful spatial/history signal alongside a strong
+seasonality contribution. All these rows use the same four spatial folds and
+population weights; model scores use the training pipeline's OOF isotonic
+calibration, while month-only predictions are fold-trained weighted monthly
+event rates. The Feb-May metrics filter those same OOF predictions to those
+months; their prevalence is 0.000160847.
+
 ## Inference and temporal danger
 
 Inference matches the 64x64 grid cells to the wide raster by lat/lon and derives
 the new WorldCover and history features locally. A timestamp selects the month
 and label year. Without a timestamp, the fallback uses the year after the latest
-FIRMS record and April for the month. The climatology scaling remains
-`sigmoid(logit(p) + log(clip(danger / mean_daily_danger, 0.2, 5)))`.
+FIRMS record and April for the month. Wide-raster enrichment is applied for
+every bundle, including older bundles whose feature names already exist in the
+base grid frame; this keeps distance-to-water aligned to the source raster rather
+than a clipped 64x64 window. The climatology scaling remains
+`sigmoid(logit(p) + log(clip(danger / mean_daily_danger, 0.2, 5)))`; it preserves
+probabilities below 1e-4 instead of flooring them and flattening rare-cell risk.
 
 On 2026-04-16 at 08:00Z, the newly trained model produced a 64x64 grid ignition
 mean of 0.002523 (min 0.000647, max 0.003988); the lower mean follows from the
@@ -67,6 +85,10 @@ new monthly cell-event target and is not floored to the former pooled-label
 range. The spatial mean is below the former 0.01 threshold, while remaining
 finite and below 0.6. The daily danger model remains time-blocked: ROC-AUC 0.8593,
 PR-AUC 0.8015, Brier 0.1369, prevalence 0.3438 over 3,275 days.
+`ignition_prob` is a calibrated cell-month probability, not a per-timestep
+ignition rate. On this grid its absolute values are small (mean 0.002523,
+range 0.000647–0.003988 for the run above); preserve them for simulation and use
+a burnable-cell relative color stretch in the UI to make spatial contrast visible.
 
 ## FIRMS spread check
 

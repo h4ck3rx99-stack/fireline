@@ -20,6 +20,22 @@ IGN_FILE = "ignition_lgb.txt"
 TMP_FILE = "temporal_lgb.txt"
 
 
+def _scale_probabilities_by_factor(probability: np.ndarray, factor: float) -> np.ndarray:
+    """Apply a relative odds multiplier without flattening rare-event scores."""
+    p = np.asarray(probability, dtype=np.float64)
+    eps = np.finfo(np.float64).eps
+    p = np.clip(p, np.finfo(np.float64).tiny, 1.0 - eps)
+    shifted_logit = np.log(p) - np.log1p(-p) + np.log(float(factor))
+
+    # Stable sigmoid: avoid overflow for tiny cell-month probabilities.
+    out = np.empty_like(shifted_logit)
+    positive = shifted_logit >= 0.0
+    out[positive] = 1.0 / (1.0 + np.exp(-shifted_logit[positive]))
+    exp_logit = np.exp(shifted_logit[~positive])
+    out[~positive] = exp_logit / (1.0 + exp_logit)
+    return out.astype(np.float32)
+
+
 @dataclass
 class ModelBundle:
     ignition: IgnitionBundle
@@ -27,9 +43,15 @@ class ModelBundle:
     meta: dict[str, Any] = field(default_factory=dict)
 
     def ignition_for_grid(self, grid: GridState, timestamp_utc: str | None = None) -> np.ndarray:
-        df = feature_frame_from_grid(grid)
-        if not set(self.ignition.feature_cols).issubset(df.columns):
-            df = add_grid_yearly_features(df, grid, timestamp_utc=timestamp_utc)
+        # Always enrich the base frame. Older bundles may use only columns that
+        # exist in feature_frame_from_grid(), but those columns still need the
+        # matching wide-raster derivations (notably distance to water) rather
+        # than values calculated from the clipped 64x64 simulation window.
+        df = add_grid_yearly_features(
+            feature_frame_from_grid(grid), grid, timestamp_utc=timestamp_utc)
+        missing = set(self.ignition.feature_cols).difference(df.columns)
+        if missing:
+            raise ValueError(f"inference feature frame missing model columns: {sorted(missing)}")
         p = self.ignition.predict_proba(df)
         return p.reshape(grid.shape).astype(np.float32)
 
@@ -43,11 +65,10 @@ class ModelBundle:
         therefore shifts probabilities without pushing the grid mean to ~1.
         """
         timestamp = weather[0].timestamp_utc if len(weather) else None
-        p = np.clip(self.ignition_for_grid(grid, timestamp), 1e-4, 1 - 1e-4).astype(np.float64)
+        p = self.ignition_for_grid(grid, timestamp)
         danger = self.danger_for_weather(weather, timestamp)
         factor = self.temporal.scale_factor(danger)
-        logit = np.log(p / (1.0 - p)) + np.log(factor)
-        return (1.0 / (1.0 + np.exp(-logit))).astype(np.float32), factor
+        return _scale_probabilities_by_factor(p, factor), factor
 
 
 def save_bundle(bundle: ModelBundle, out_dir: Path = ARTIFACT_DIR) -> Path:
