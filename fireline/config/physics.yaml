@@ -1,0 +1,58 @@
+# FIRELINE physics parameters (OWNER: physics agent).
+#
+# Alexandridis-style CA, 8 neighbours, one sim step = 10 min, one cell = 100 m:
+#   p_burn = p_h * (1 + p_veg) * (1 + p_den) * p_w * p_s * f_moist
+#     p_w     = exp(c1*V) * exp(c2*V*(cos(theta) - 1)), theta = angle between the
+#               wind (blowing TO) and the direction i -> j
+#     p_s     = exp(a * slope_angle_ij), slope_angle_ij in degrees, dz / distance
+#     f_moist = (1 - min(fuel_moisture + wetness + rain, 1)) ** moist_exp
+#   A cell burns for `burn_steps` steps of its fuel class, then becomes BURNT.
+#
+# DEFAULT VALUES TUNED TO OBSERVED RATE-OF-SPREAD TARGETS (see fireline/sim/HANDOFF.md,
+# runs/calibration.json source "ros_targets", regenerate with:
+#   python -m fireline.sim.calibrate --ros):
+#   * flat grass, no wind        -> radial ~0.17 km/h  (~1 cell per 3.5 steps)
+#   * flat grass, 5 m/s wind     -> head ~0.60 km/h (1 cell/step = CA ceiling), backing < 0.01 km/h
+#   * tree fuel spreads slower than grass (per-step p_veg_TREE is much lower)
+#   * testworld hills, seeds 0..4, 5 m/s, 72 steps -> median ~615 ha (range ~250-1500 ha)
+# `burn_steps_*` is the ignition-active residence time: grass needs 8 steps for a slow,
+# non-stalling creeping front at 10-min resolution (shorter durations make 0.17 km/h either
+# stall or jump to ~0.3 km/h), trees 10, lighter fuels less.
+#
+# Every key here is flattened to a float for fireline.sim.engine:
+#   burn_steps.GRASS  ->  burn_steps_GRASS      p_veg.TREE  ->  p_veg_TREE
+#   spotting.enabled  ->  spotting_enabled
+# The four calibration knobs are p_h, c1, c2, a (see fireline/sim/calibrate.py).
+params:
+  p_h: 0.028           # base ignition probability per burning neighbour per step
+  c1: 0.62             # wind speed coefficient (speeds up every direction)
+  c2: 0.85             # wind direction coefficient (head fire vs flank/backing)
+  a: 0.06              # slope coefficient, per degree of slope angle
+  moist_exp: 1.5       # curvature of the moisture response
+  p_den_scale: 0.6     # p_den = p_den_scale * fuel_density
+  slope_max_deg: 45.0  # clamp |slope angle| used by p_s
+  rain_full_mm: 4.0    # rain per step that fully wets a cell
+  wetness_decay: 0.85  # per-step decay of the wetness layer (wet_line, rain)
+  ignition_prob_weight: 0.0  # 0 = pure physics; >0 lets the ML ignition layer bias p_burn
+  # p_veg: vegetation-type coefficient (1 + p_veg), by canonical FuelClass name
+  p_veg:
+    NONE: 0.0
+    GRASS: 0.70
+    SHRUB: 0.40
+    TREE: 0.05
+    CROP: 0.30
+    WETLAND: 0.15
+  # burn_steps: steps a cell of this fuel class keeps burning / igniting neighbours
+  burn_steps:
+    NONE: 0
+    GRASS: 8
+    SHRUB: 8
+    TREE: 10
+    CROP: 6
+    WETLAND: 4
+  # short-range spotting (embers), OFF by default; only under strong wind
+  spotting:
+    enabled: false
+    min_wind_ms: 8.0       # no spotting below this wind speed
+    max_cells: 3           # max downwind distance an ember lands (cells)
+    p_per_step: 0.02       # per burning cell per step

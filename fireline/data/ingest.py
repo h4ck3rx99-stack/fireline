@@ -20,7 +20,7 @@ def ingest(raw_dir: str | Path = "data/raw", out_dir: str | Path = "data/process
     out.mkdir(parents=True, exist_ok=True)
     terrain = clean_terrain(raw, schema_path, report_path)
     weather_hourly = clean_weather(raw, schema_path, report_path)
-    grid = load_world(raw, schema_path, report_path)
+    grid = load_world(raw, schema_path, report_path=report_path)
     wide_npz = raw / "wide" / "wide_terrain.npz"
     fires = load_fires(raw, schema_path, terrain, wide_npz, report_path)
     weather_10min = resample_weather(weather_hourly)
