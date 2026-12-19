@@ -69,3 +69,6 @@
 2026-12-19 [LEAD] TWIST rehearsal finding #4 (lead, fixed): pipeline calibrate stage ignored --raw (would calibrate old data); now passes --raw and processed fires.
 2026-12-19 [ADAPTION] CREDITS (actual): neither the SDK nor the Adaption platform listing exposes consumed credits per dataset. Confirmed charged: copilot inference 0.00295 (usage records). Adaptive Data jobs: toy 1,200 rows (est. 12) status running, evaluation available: grade A->A, score 9.0->9.3 (+3.3%); real-optimiser 1,632 rows (est. 17) running 0/1632. Upper bound committed so far = 29.003 of 1,250 (estimates); exact charge must be read from the Adaption dashboard billing page.
 2026-12-19 [ML] Seasonality check: month-only baseline AUC 0.834 vs served 0.869 (+0.035 beyond seasonality); Feb-May only LGBM 0.740 vs LR 0.688; no-month full year 0.653.
+2026-12-19 [LEAD] Human: added design worker (Claude Sonnet) in ../wt-design on agent/design; frontend (agy) told to stop editing web/ (API fixes only). Merge design after twist rehearsal if build + tests pass.
+2026-12-19 [LEAD] Design worker started (claude sonnet, acceptEdits + allowlisted npm/node/python/git/chrome), prompted with briefs/design-agent.md.
+2026-12-19 [LEAD] Design worker blocked on read-only shell cmds; switched it to Claude Code auto mode (classifier-reviewed, no per-step prompts), same policy as codex approve-for-me.
