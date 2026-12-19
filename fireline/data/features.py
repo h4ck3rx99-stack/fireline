@@ -63,6 +63,9 @@ def build_features(grid: GridState, fires: pd.DataFrame | None = None,
     aspect = np.radians(grid.aspect_deg)
     upslope = (grid.aspect_deg + 180.0) % 360.0
     align = np.cos(np.radians(upslope - _wind_to(weather)))
+    soil_value = np.asarray(grid.meta.get("soil_moisture", 0.0), dtype=np.float32)
+    soil = (np.full(grid.shape, float(soil_value), dtype=np.float32) if soil_value.ndim == 0
+            else np.broadcast_to(soil_value, grid.shape).astype(np.float32))
     features = pd.DataFrame({
         "row": rr.ravel(), "col": cc.ravel(), "elevation_m": grid.elevation_m.ravel(),
         "slope_deg": grid.slope_deg.ravel(), "aspect_sin": np.sin(aspect).ravel(),
@@ -72,6 +75,7 @@ def build_features(grid: GridState, fires: pd.DataFrame | None = None,
         "dist_to_past_fire_m": _distance_map(grid.shape, fire_cells).ravel(),
         "hist_burn_freq": (counts / _history_years(fires)).ravel(),
         "dist_to_water_m": _distance_map(grid.shape, water_cells).ravel(),
+        "soil_moisture": soil.ravel(),
         "label": (counts > 0).astype(np.int8).ravel(),
     })
     return features
@@ -81,7 +85,8 @@ def load_wide_features(wide_path: str | Path = "data/raw/wide/wide_terrain.npz",
                        fires: pd.DataFrame | None = None,
                        schema_path: str | Path | None = None,
                        fuel_moisture: float = 0.3,
-                       weather: Sequence[Weather] | None = None) -> pd.DataFrame:
+                       weather: Sequence[Weather] | None = None,
+                       soil_moisture: float = 0.3) -> pd.DataFrame:
     """Return the same FEATURE_COLUMNS for every 100 m cell of the wide raster."""
     schema = read_schema(schema_path)
     with np.load(wide_path) as data:
@@ -96,6 +101,7 @@ def load_wide_features(wide_path: str | Path = "data/raw/wide/wide_terrain.npz",
     density_table = np.array([schema["fuel_density"][str(i)] for i in range(6)], dtype=np.float32)
     density = density_table[fuel]
     moisture = np.full(shape, np.clip(fuel_moisture, 0, 1), dtype=np.float32)
+    soil = np.full(shape, np.clip(soil_moisture, 0, 1), dtype=np.float32)
     moisture[fuel == FuelClass.NONE] = 1.0
     slope, aspect_deg = slope_aspect(elevation)
     rr, cc = np.mgrid[0:h, 0:w]
@@ -113,10 +119,11 @@ def load_wide_features(wide_path: str | Path = "data/raw/wide/wide_terrain.npz",
         "dist_to_past_fire_m": _distance_map(shape, fire_cells).ravel(),
         "hist_burn_freq": (counts / _history_years(fires)).ravel(),
         "dist_to_water_m": _distance_map(shape, water_cells).ravel(),
+        "soil_moisture": soil.ravel(),
         "label": (counts > 0).astype(np.int8).ravel(),
     })
     # Preserve exact contract ordering; label is the optional supervised target.
-    return features[[*FEATURE_COLUMNS, "label"]]
+    return features[[*FEATURE_COLUMNS, "soil_moisture", "label"]]
 
 
 if __name__ == "__main__":
