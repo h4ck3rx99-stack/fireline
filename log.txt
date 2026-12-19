@@ -88,3 +88,9 @@
 2026-12-19 [LEAD] TWIST rehearsal run 2 (23:26): PASSED. data/raw_twist (all columns renamed, degF, m/s, -10% rows, +5% dup, shuffled) -> schema.yaml edit only -> python -m fireline.pipeline --raw data/raw_twist --run twist: 4m17s end to end, world=raw, all 6 stages ok. Verified: temp median 14.7 C (= real), wind 1.79 m/s (= real), 410 grid cells imputed (elevation MAE 0.53 m), 184 dup rows removed, fires 7,040. Twist table: opt vs greedy steady burned 284 vs 366 ha, containment 348 vs 464 min. Train auto-selected logistic on this data (decision rule). Real state restored.
 2026-12-19 [LEAD] MERGED agent/design -> main after rehearsal: npm build OK, 130 tests pass; dashboard at 127.0.0.1:8000 serves the new UI.
 2026-12-19 [ADAPTION] DONE: quality endpoint refreshes from platform + offline cache; dashboard Data quality shows toy dataset 9.0 -> 9.3 (A->A, +3.3%), real dataset running. [LEAD] merged agent/adaption, 132 tests pass, restarted dashboard server.
+[ADAPTION] spent copilot-inference: 5.172e-05 credits
+[ADAPTION] spent copilot-inference: 5.215e-05 credits
+[ADAPTION] spent copilot-inference: 0.0001626 credits
+[ADAPTION] spent copilot-inference: 0.00015066 credits
+[ADAPTION] spent copilot-inference: 0.00014924 credits
+2026-12-19 [ML] DONE: predict on real grid now spatially varying (11 levels, max/median 2.8x; matches wide-raster LightGBM, corr 1.000); 122->134 tests. [LEAD] merged agent/ml; re-running final pipeline with risk-weighted ignitions.
