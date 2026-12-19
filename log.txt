@@ -76,3 +76,5 @@
 2026-12-19 [LEAD] Fix #6: pipeline stops (exit 2) if ingest fails on real data; synthetic fallback only with --allow-test-fallback; report header states the world.
 2026-12-19 [LEAD] Design done 23:11 (1 commit, web/ only, build ok, 6 screens reviewed: good). Regression: Controls removed -> sent back to restore as collapsible Scenario panel on Live (POST /simulate). Backend gaps found: replay risk all 0 (ML ignition_prob ~1e-4 rounds to 0), Adaption quality card 'not_started' although platform has 9.0->9.3.
 2026-12-19 [LEAD] BUG: ML predict on real grid returns constant 0.000129 for all cells -> final eval ignitions effectively uniform; sent to ML. Lead: replay frame risk now relative index (ip/max) for display.
+2026-12-19 [PHYSICS] LOEO calibration over 15 FIRMS events @400 m: NOT APPLIED. Held-out cumulative mean IoU 0.265 -> 0.601 (passes +0.05 gate, > no-wind/slope 0.268) but all held-out new_only IoU = 0: fit (p_h 0.012, c1 0.25, c2 1.15, a 0.06) learns to preserve seed blocks = persistence, predicts no growth. physics.yaml unchanged -> final table stands.
+2026-12-19 [LEAD] MERGED agent/physics (calibrate_loeo) -> main.
