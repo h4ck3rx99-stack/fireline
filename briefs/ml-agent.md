@@ -2,12 +2,16 @@ Read AGENTS.md first. You own fireline/model/. Branch: agent/ml. Input: the feat
 
 0. Data (DECISION: NDWS/Kaggle is SKIPPED; do not download or reference it). Validate on NASA FIRMS only.
    Facts: FIRMS VIIRS (SNPP/N20/N21), box lat 11.0-11.8 lon 76.2-77.2, 2018-2026, ~13.7k detections (~70% after dedup),
-   only ~271 fall inside our 6.4 km grid. Hourly weather exists only for 2024-01..2026-06. Get detections via
+   only ~271 fall inside our 6.4 km grid (so we train on the wide box). Hourly weather is being re-fetched from 2018-01-01. Get detections via
    fireline.data (canonical FIRE_COLUMNS in contracts.py) or fireline.testworld.make_fires until data lands.
    Two models, both FIRMS-labelled:
-   a) Spatial ignition model on the 64x64 grid (step 1): label = cell has >=1 detection (any year, conf >= nominal),
-      buffered by the 375 m footprint. Small positive count: say so, use class weights, report it honestly.
-   b) Temporal fire-danger model: one row per day 2024-2026, target = any FIRMS detection in the wider box that day,
+   a) Spatial ignition model trained on the WIDE Nilgiris box (lat 11.0-11.8, lon 76.2-77.2, 100 m cells, ~1M cells),
+      using ALL deduplicated FIRMS detections (~10k after cleaning), then APPLIED to the 64x64 sim grid.
+      The data agent provides `load_wide_features()` (same FEATURE_COLUMNS) and data/processed/fires.csv with wide_row/wide_col.
+      Label = cell has >=1 cleaned detection (buffer by the 375 m footprint). Subsample negatives (log the ratio).
+      Spatial block CV: blocks of 8x8 km (80x80 wide cells), never random splits. Until the data lands, use
+      fireline.testworld.make_features as a stand-in.
+   b) Temporal fire-danger model: one row per day 2018-2026 (weather is being re-fetched from 2018), target = any FIRMS detection in the wider box that day,
       features = daily weather (temp, RH, VPD, wind, rain, soil moisture, days since rain). Validate with
       time-blocked CV (train on earlier months, test on the next season), never shuffled. Its output scales
       ignition_prob for the scenario date.

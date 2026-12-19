@@ -3,3 +3,7 @@
 2026-12-19 [LEAD] DECISION: skip Kaggle NDWS; ML validated on FIRMS only (spatial ignition model on grid + temporal fire-danger model on daily weather 2024-26 + FIRMS day-to-day spread check). Briefs + README_DATA updated.
 2026-12-19 [LEAD] DECISION: grid convention [row,col]=[y,x], row 0 north; wind_dir FROM; all times UTC internally.
 2026-12-19 [LEAD] Wrote fireline/contracts.py + fireline/testworld.py + tests/test_contracts.py (9 passed, smoke 0.7 s).
+2026-12-19 [LEAD] Worktrees created: ../wt-{data,physics,ml,frontend,adaption} on agent/<name> from d00b850.
+2026-12-19 [LEAD] Human approved Phase 1 with data fixes: (1) fetch DEM+WorldCover for the full FIRMS box at 100 m, train ignition on all deduped detections, apply to 64x64 sim grid; (2) re-fetch weather from 2018-01-01; (3) FIRMS dedup archive/nrt + cross-satellite (375 m, same overpass/day), drop low conf, log counts. Briefs updated.
+2026-12-19 [LEAD] DECISION: rasterio/pyproj/requests allowed only in data fetch scripts (not the offline pipeline).
+2026-12-19 [LEAD] Launch modes: codex -s workspace-write -a never + network on (no --full-auto flag in codex 0.164); opencode --auto with external_directory deny; agy --dangerously-skip-permissions --sandbox.
