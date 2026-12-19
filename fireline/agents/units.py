@@ -116,7 +116,12 @@ class UnitController:
             u.action = label
             frame_units.append({"id": u.id, "type": u.type, "x": int(u.x), "y": int(u.y),
                                 "action": label.value})
-        risk = grid.ignition_prob if (t % self.record_risk_every == 0) else None
+        risk = None
+        if t % self.record_risk_every == 0:
+            ip = grid.ignition_prob.astype(np.float32)
+            mx = float(ip.max())
+            # relative risk index 0..1 for display (calibrated cell-month probabilities are ~1e-4)
+            risk = (ip / mx).astype(np.float32) if mx > 0 else ip
         self.frames.append(Frame(t=t * DT_MIN, state=grid.state.copy(), units=frame_units, risk=risk))
 
     def _move(self, u: Unit, ut: UnitType, o: _Order, grid: GridState,
