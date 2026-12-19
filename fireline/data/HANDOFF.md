@@ -10,6 +10,7 @@
 - `features.py` builds the shared `FEATURE_COLUMNS` for the simulation grid, carries `soil_moisture` as its own extra feature, and exposes `load_wide_features(...)` for the wide training raster.
 - `ingest.py` writes `data/processed/grid.npz`, `weather_10min.csv`, `fires.csv`, and `features.csv`. The real-data run produced 471,595 weather steps and 4,096 grid feature rows.
 - `clean.py` applies canonical-column transforms from `schema.yaml` consistently to weather, terrain, and FIRMS data. Supported conversions include Fahrenheit/Kelvin, percent/fraction, common wind units, generic multiply/divide factors, clipping, wrapping, integer rounding, trimming, and nonnegative enforcement. Unknown transform names fail with the table and column in the error. Weather time is localized using the schema timezone (Asia/Kolkata by default) and then converted to UTC; suspicious post-conversion temperature or wind ranges are reported as unit warnings.
+- Terrain duplicate rows are removed or aggregated per cell (numeric mean, landcover mode), then reindexed to the complete 64 x 64 lattice. Missing elevation uses inverse-distance weighting of up to eight valid neighbours; landcover and fractions use nearest-neighbour fill; missing lat/lon are fitted from the row/column geometry. Inputs with more than 30% missing cells or field values fail with a coverage error. The cleaning report records removed rows, imputed cells, and field-level counts.
 - Terrain fractions can use an explicit canonical-to-raw `fraction_columns` mapping, including unrelated raw header names. `fractions_prefix` remains as a fallback for datasets without that mapping.
 - Every cleaning report records the transform, row count, and changed-value count per canonical column. The latest real-data report is in `runs/cleaning_report.json`.
 - `profile.py` writes per-file shape, dtypes, missingness, duplicate counts, min/median/max and a unit hint for every numeric column, plus likely schema table and canonical-column matches based on header similarity and value ranges, to `runs/profile.md`.
@@ -34,9 +35,10 @@ The pipeline only requires the project’s NumPy, pandas, and scikit-learn depen
 
 ## Verification
 
-- `python -m pytest -q`: **125 passed** (run through `uv` with Python 3.12 because this worktree has no standalone `python` command; 12 upstream scikit-learn deprecation warnings).
-- `fireline/data` tests: **16 passed**, including renamed weather headers with Fahrenheit temperature, m/s winds and UTC timestamps; renamed explicit terrain-fraction headers; terrain feet conversion; unknown-transform errors; unit-warning reports; and p99-based wind unit hints.
+- `python -m pytest -q`: **128 passed** (run through `uv` with Python 3.12 because this worktree has no standalone `python` command; 12 upstream scikit-learn deprecation warnings).
+- `fireline/data` tests: **18 passed**, including the shuffled/dropped/duplicated renamed twist fixture, unit conversions, spatial repair, duplicate aggregation, and the 30% missing-data cutoff.
 - Real-data ingest completed successfully.
+- `tools/make_fake_twist.py --dst data/raw_twist` rehearsal ingested successfully with a temporary schema generated from `RENAMES.json`: 410 terrain cells imputed and 184 duplicate terrain rows removed; elevation MAE against the clean grid was 0.53 m, and ten-minute weather temperature MAE was 0.037 C.
 - Real-data cleaning report lists transforms and counts for each of 16 terrain, 9 weather, and 9 FIRMS canonical columns.
 - The end-to-end test renames terrain, weather, and FIRMS headers and passes the renamed schema file, without changing pipeline code.
 - Ingest, profile, and fetcher smoke entry points completed successfully.

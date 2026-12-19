@@ -9,7 +9,7 @@ import pytest
 
 from fireline.contracts import FEATURE_COLUMNS
 from fireline.data.clean import clean_terrain, clean_weather, read_schema
-from fireline.data.grid import load_weather, load_world
+from fireline.data.grid import load_weather, load_world, resample_weather
 from fireline.data.ingest import ingest
 from fireline.testworld import make_grid
 
@@ -248,3 +248,127 @@ def test_weather_unit_sanity_guard_logs_before_clipping(tmp_path):
     assert {item["column"] for item in report["unit_warnings"]} == {"temp_c", "wind_speed_ms"}
     assert report["out_of_range_values_clipped"]["temp_c"] == 2
     assert cleaned["temp_c"].max() == 65.0
+
+
+def test_ingest_repairs_messy_renamed_twist_rows(tmp_path):
+    schema_path = tmp_path / "twist_schema.yaml"
+    raw = _synthetic_raw(tmp_path, schema_path)
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    terrain_spec, weather_spec = schema["terrain"], schema["weather"]
+    terrain_path = raw / terrain_spec["file"]
+    weather_path = raw / weather_spec["file"]
+
+    # Build a smooth hourly reference so omitted weather rows should be
+    # restored closely by the normal ten-minute time interpolation path.
+    weather_columns = weather_spec["columns"]
+    hours = np.arange(48, dtype=float)
+    times = pd.date_range("2024-02-01T00:00", periods=len(hours), freq="h")
+    reference_raw_weather = pd.DataFrame({
+        weather_columns["time"]: times.strftime("%Y-%m-%dT%H:%M"),
+        weather_columns["temp_c"]: 18.0 + hours * 0.04,
+        weather_columns["rh_pct"]: 65.0 - hours * 0.1,
+        weather_columns["rain_mm_hour"]: np.zeros(len(hours)),
+        weather_columns["wind_speed_ms"]: 7.2 + hours * 0.02,
+        weather_columns["wind_dir_deg"]: np.full(len(hours), 270.0),
+        weather_columns["wind_gust_ms"]: 14.4 + hours * 0.04,
+        weather_columns["soil_moisture"]: 0.3 + hours * 0.001,
+        weather_columns["vpd_kpa"]: 0.5 + hours * 0.002,
+    })
+    reference_raw_weather.to_csv(weather_path, index=False)
+    schema["weather"]["transforms"]["temp_c"] = "identity"
+    schema["weather"]["transforms"]["wind_speed_ms"] = "kmh_to_ms"
+    schema["weather"]["transforms"]["wind_gust_ms"] = "kmh_to_ms"
+    schema_path.write_text(json.dumps(schema), encoding="utf-8")
+    baseline_grid = load_world(raw, schema_path, report_path=tmp_path / "baseline_report.json")
+    baseline_weather = clean_weather(raw, schema_path, tmp_path / "baseline_report.json")
+    baseline_ten_min = resample_weather(baseline_weather)
+
+    # Twist units: Fahrenheit and m/s, then 10% dropped, 5% duplicated, shuffled.
+    weather = pd.read_csv(weather_path)
+    weather[weather_columns["temp_c"]] = (
+        pd.to_numeric(weather[weather_columns["temp_c"]]) * 9.0 / 5.0 + 32.0).round(2)
+    for canonical in ("wind_speed_ms", "wind_gust_ms"):
+        weather[weather_columns[canonical]] = (
+            pd.to_numeric(weather[weather_columns[canonical]]) / 3.6).round(3)
+    schema["weather"]["transforms"].update({
+        "temp_c": "fahrenheit_to_celsius", "wind_speed_ms": "identity", "wind_gust_ms": "identity"})
+    schema_path.write_text(json.dumps(schema), encoding="utf-8")
+
+    def drop_duplicate_shuffle(frame, seed):
+        local_rng = np.random.default_rng(seed)
+        kept = frame.iloc[np.flatnonzero(local_rng.random(len(frame)) >= 0.10)].copy()
+        duplicate_count = max(1, int(round(len(kept) * 0.05)))
+        duplicates = kept.sample(n=duplicate_count, random_state=seed)
+        return pd.concat([kept, duplicates], ignore_index=True).sample(
+            frac=1.0, random_state=seed + 1).reset_index(drop=True), kept
+
+    terrain = pd.read_csv(terrain_path)
+    messy_terrain, retained_terrain = drop_duplicate_shuffle(terrain, 31)
+    # Add a repeated cell with changed measurements to exercise mean/mode
+    # aggregation in addition to exact duplicate removal.
+    repeated = retained_terrain.iloc[0].copy()
+    height_column = terrain_spec["columns"]["elevation_m"]
+    class_column = terrain_spec["columns"]["landcover_class"]
+    repeated_row, repeated_col = int(repeated[terrain_spec["columns"]["row"]]), int(
+        repeated[terrain_spec["columns"]["col"]])
+    original_height = float(repeated[height_column])
+    original_class = int(repeated[class_column])
+    duplicate_a, duplicate_b = repeated.copy(), repeated.copy()
+    duplicate_a[height_column] = original_height + 10.0
+    duplicate_a[class_column] = 80 if original_class != 80 else 10
+    duplicate_b[height_column] = original_height + 20.0
+    messy_terrain = pd.concat([messy_terrain, duplicate_a.to_frame().T,
+                               duplicate_b.to_frame().T], ignore_index=True)
+    messy_terrain = messy_terrain.sample(frac=1.0, random_state=34).reset_index(drop=True)
+    messy_terrain.to_csv(terrain_path, index=False)
+    messy_weather, _ = drop_duplicate_shuffle(weather, 35)
+    messy_weather.to_csv(weather_path, index=False)
+
+    # A repeated FIRMS record must be removed even when the input is shuffled.
+    firms_dir = raw / "firms" / "synthetic"
+    archive_path = firms_dir / "fire_archive_synthetic.csv"
+    archive = pd.read_csv(archive_path)
+    archive = pd.concat([archive, archive.iloc[[0]]], ignore_index=True)
+    archive.sample(frac=1.0, random_state=36).to_csv(archive_path, index=False)
+
+    report_path = tmp_path / "runs" / "cleaning_report.json"
+    paths = ingest(raw, tmp_path / "processed", schema_path, report_path)
+    with np.load(paths["grid"]) as arrays:
+        cleaned_elevation = arrays["elevation_m"]
+        assert cleaned_elevation.shape == (64, 64)
+        assert np.mean(np.abs(cleaned_elevation - baseline_grid.elevation_m)) < 10.0
+    cleaned_terrain = clean_terrain(raw, schema_path, report_path)
+    duplicate_cell = cleaned_terrain.set_index(["row", "col"]).loc[(repeated_row, repeated_col)]
+    assert np.isclose(duplicate_cell["elevation_m"], original_height + 10.0)
+    assert int(duplicate_cell["landcover_class"]) == original_class
+
+    twist_weather = pd.read_csv(paths["weather"], parse_dates=["time_utc"])
+    overlap = baseline_ten_min[["time_utc", "temp_c"]].merge(
+        twist_weather[["time_utc", "temp_c"]], on="time_utc", suffixes=("_original", "_twist"))
+    assert len(overlap) > 0
+    assert float(np.abs(overlap["temp_c_original"] - overlap["temp_c_twist"]).mean()) < 0.03
+    assert 15.0 < float(twist_weather["temp_c"].median()) < 25.0
+
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    terrain_report = report["terrain_cleaning"]
+    assert terrain_report["exact_duplicates_removed"] > 0
+    assert terrain_report["duplicate_cell_rows_removed"] >= 2
+    assert terrain_report["cells_imputed"] > 0
+    assert terrain_report["imputed_by_field"]["elevation_m"] == terrain_report["cells_imputed"]
+    assert terrain_report["imputed_by_field"]["lat"] == terrain_report["cells_imputed"]
+    assert terrain_report["imputed_by_field"]["landcover_class"] == terrain_report["cells_imputed"]
+    assert terrain_report["imputed_by_field"]["frac_wc10"] == terrain_report["cells_imputed"]
+    assert report["weather_cleaning"]["duplicate_timestamp_rows_collapsed"] > 0
+    assert sum(report["firms_cleaning"]["exact_duplicate_rows_removed_per_file"].values()) > 0
+    assert report["weather_cleaning"]["unit_warnings"] == []
+
+
+def test_terrain_repair_rejects_more_than_thirty_percent_missing(tmp_path):
+    schema_path = tmp_path / "schema.yaml"
+    raw = _synthetic_raw(tmp_path, schema_path)
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    terrain_path = raw / schema["terrain"]["file"]
+    terrain = pd.read_csv(terrain_path)
+    terrain.iloc[1300:].to_csv(terrain_path, index=False)
+    with pytest.raises(ValueError, match="missing .*maximum repairable is 30%"):
+        clean_terrain(raw, schema_path, tmp_path / "report.json")
