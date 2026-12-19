@@ -25,3 +25,6 @@
 2026-12-19 [LEAD] BUG: real grid fuel_moisture = soil moisture median 0.373 -> fires die. Sent data back: Simard EMC from T/RH (dry-season Feb-Apr afternoon default, /30% extinction).
 2026-12-19 [DATA] DONE fix: fuel_moisture = Simard EMC/30%, dry-season Feb-Apr 12-16 IST median (20.7C, 41% RH, EMC 7.8%) -> 0.23-0.28 burnable; 19 tests pass (lead-verified).
 2026-12-19 [LEAD] MERGED agent/data (fuel moisture fix) -> main; full suite green.
+2026-12-19 [ADAPTION] DONE: 3 commits (adaption/ + copilot/ + log.txt), 22 tests pass, no secrets committed (lead-verified). Copilot on Gemma (Qwen returned incomplete), cached offline replay works. Adaptive Data run in progress (1,200 toy-replay rows, est. 12 credits). Inference spend so far ~0.003 credits. Gap: dataset must be regenerated from real optimiser runs after merge.
+2026-12-19 [PHYSICS] DONE re-tune: p_h 0.028, c1 0.62, c2 0.85, a 0.06, longer burn steps; ROS targets locked in tests; hills 12h @5 m/s median 672 ha (lead-verified); 52 tests pass. FIRMS IoU calibration available via fireline.sim.calibrate.
+2026-12-19 [LEAD] MERGED agent/physics -> main; full suite green.
