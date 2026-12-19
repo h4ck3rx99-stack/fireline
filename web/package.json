@@ -1,0 +1,11 @@
+{
+  "name": "fireline-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "FIRELINE offline wildfire simulation & containment operations console (zero external runtime deps).",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "verify": "node scripts/build.mjs --verify"
+  }
+}

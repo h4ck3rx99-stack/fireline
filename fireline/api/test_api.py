@@ -157,3 +157,19 @@ def test_results_and_cleaning_report_endpoints(tmp_path: Path) -> None:
     assert cr2.status_code == 200
     assert cr2.json()["available"] is True
     assert cr2.json()["report"]["quality_score"] == 0.94
+
+
+def test_static_ui_serving(tmp_path: Path) -> None:
+    runs_dir = tmp_path / "runs"
+    runs_dir.mkdir()
+    dist_dir = tmp_path / "dist"
+    (dist_dir / "assets").mkdir(parents=True)
+    (dist_dir / "index.html").write_text("<html><body>FIRELINE</body></html>", encoding="utf-8")
+    (dist_dir / "assets" / "app.js").write_text("console.log('ok');", encoding="utf-8")
+
+    client = TestClient(create_app(runs_dir=runs_dir, web_dist_dir=dist_dir))
+    r_index = client.get("/")
+    assert r_index.status_code == 200 and "FIRELINE" in r_index.text
+    r_js = client.get("/assets/app.js")
+    assert r_js.status_code == 200 and "console.log" in r_js.text
+
