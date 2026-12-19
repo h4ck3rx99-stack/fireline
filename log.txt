@@ -57,3 +57,7 @@
 2026-12-19 [LEAD] MERGED agent/physics (spread validation: 15 events @400 m, IoU sim 0.27 / no wind-slope 0.27 / persistence 0.65; recall sim 0.80) and agent/ml (new features: cell-month CV AUC LGBM 0.869 vs LR 0.822 -> LGBM served; part of gain is seasonality). Suite 118 pass, 1 known copilot fail. Follow-ups: physics new-only scoring, ml fresh-clone tests.
 [ADAPTION] estimate adaptive-data: 17 credits
 [ADAPTION] estimate adaptive-data: 17 credits
+2026-12-19 [PHYSICS] DONE: new_only scoring added. Spread @400 m, 15 events. cumulative pooled IoU/P/R: sim 0.134/0.139/0.778, no wind-slope 0.128/0.130/0.889, persistence 0.622/1.000/0.622. new_only: sim 0.030/0.031/0.412, no wind-slope 0.042/0.043/0.706, persistence 0/0/0.
+2026-12-19 [ML] DONE: tests self-contained (fresh clone).
+2026-12-19 [ADAPTION] DONE: dataset rebuilt from real optimiser runs (est. 17 credits), FIRELINE_OFFLINE=1 switch.
+2026-12-19 [LEAD] MERGED physics/ml/adaption freeze fixes; fixed api copilot router call (signature drift). Suite 120 passed offline, no credit spend during tests. 22:27 FEATURE FREEZE.
