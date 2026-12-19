@@ -5,9 +5,10 @@ import json
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from fireline.contracts import FEATURE_COLUMNS
-from fireline.data.clean import read_schema
+from fireline.data.clean import clean_terrain, clean_weather, read_schema
 from fireline.data.grid import load_weather, load_world
 from fireline.data.ingest import ingest
 from fireline.testworld import make_grid
@@ -24,8 +25,12 @@ def _synthetic_raw(root, schema_path):
     weather_rename = {k: f"weather_{i}" for i, k in enumerate(schema["weather"]["columns"])}
     firms_rename = {k: f"detection_{i}" for i, k in enumerate(schema["firms"]["columns"])}
     schema["terrain"]["columns"] = terrain_rename
+    schema["terrain"]["fraction_columns"] = {
+        f"frac_wc{cls}": f"world_fraction_{cls}" for cls in schema["worldcover_classes"]
+    }
     schema["weather"]["columns"] = weather_rename
     schema["firms"]["columns"] = firms_rename
+    schema["firms"]["transforms"]["frp"] = "multiply_by_2"
     schema["terrain"]["file"] = "terrain_input.csv"
     schema["weather"]["file"] = "weather_input.csv"
     schema_path.write_text(json.dumps(schema), encoding="utf-8")
@@ -38,7 +43,7 @@ def _synthetic_raw(root, schema_path):
                "latitude_new": grid.lat.ravel(), "longitude_new": grid.lon.ravel(),
                "height_local": grid.elevation_m.ravel(), "cover_id": cover.ravel()}
     for cls in schema["worldcover_classes"]:
-        terrain[f"pwc_{cls}"] = (cover == cls).astype(float).ravel()
+        terrain[f"world_fraction_{cls}"] = (cover == cls).astype(float).ravel()
     pd.DataFrame(terrain).to_csv(raw / "terrain_input.csv", index=False)
 
     weather_values = {
@@ -46,9 +51,9 @@ def _synthetic_raw(root, schema_path):
         weather_rename["temp_c"]: [19.0, 20.0, 21.0, 22.0, 25.0, 25.0, 25.0, 25.0],
         weather_rename["rh_pct"]: [70.0, 65.0, 60.0, 55.0, 30.0, 30.0, 30.0, 30.0],
         weather_rename["rain_mm_hour"]: [0.0] * 8,
-        weather_rename["wind_kmh"]: [18.0, 18.0, 10.8, 10.8, 10.8, 10.8, 10.8, 10.8],
+        weather_rename["wind_speed_ms"]: [18.0, 18.0, 10.8, 10.8, 10.8, 10.8, 10.8, 10.8],
         weather_rename["wind_dir_deg"]: [359.0, 1.0, 180.0, 180.0, 180.0, 180.0, 180.0, 180.0],
-        weather_rename["gust_kmh"]: [25.2, 25.2, 18.0, 18.0, 18.0, 18.0, 18.0, 18.0],
+        weather_rename["wind_gust_ms"]: [25.2, 25.2, 18.0, 18.0, 18.0, 18.0, 18.0, 18.0],
         weather_rename["soil_moisture"]: [0.3, 0.31, 0.32, 0.33, 0.7, 0.71, 0.72, 0.73],
         weather_rename["vpd_kpa"]: [0.2, 0.3, 0.5, 0.7, 1.0, 1.0, 1.0, 1.0],
     }
@@ -82,6 +87,7 @@ def test_ingest_supports_renamed_columns_from_schema(tmp_path):
     fires = pd.read_csv(paths["fires"])
     assert len(fires) == 1
     assert fires.loc[0, "source"] == "N20|N21"
+    assert fires.loc[0, "frp"] == 16.0
     assert bool(fires.loc[0, "in_grid"])
     with np.load(paths["grid"]) as grid:
         assert grid["elevation_m"].shape == (64, 64)
@@ -110,9 +116,135 @@ def test_ingest_supports_renamed_columns_from_schema(tmp_path):
     report_body = json.loads(report.read_text(encoding="utf-8"))
     assert report_body["firms_cleaning"]["cross_satellite_duplicates_removed"] == 1
     assert report_body["firms_cleaning"]["missing_nrt_type_values_defaulted_to_vegetation"] == 1
+    assert report_body["firms_cleaning"]["transforms_applied"]["frp"]["values_changed"] == 2
     assert report_body["fuel_moisture"]["selection"] == "median_Feb-Apr_12:00-16:00_Asia-Kolkata"
 
     at_time = load_world(raw, schema_path, at_utc="2024-01-31T18:30:00Z", report_path=report)
     assert at_time.meta["fuel_moisture_source"]["selection"] == "requested_at_utc"
     assert at_time.meta["fuel_moisture_source"]["at_utc"] == "2024-01-31T18:30:00+00:00"
     assert at_time.meta["fuel_moisture_source"]["base_fuel_moisture"] != source["base_fuel_moisture"]
+
+
+def test_schema_transforms_round_trip_renamed_fahrenheit_and_ms_weather(tmp_path):
+    original_raw = tmp_path / "original"
+    original_raw.mkdir()
+    original_schema = read_schema()
+    original_schema_path = tmp_path / "original_schema.yaml"
+    original_schema_path.write_text(json.dumps(original_schema), encoding="utf-8")
+    original_weather = {
+        original_schema["weather"]["columns"]["time"]: ["2024-02-01T12:00"],
+        original_schema["weather"]["columns"]["temp_c"]: [25.0],
+        original_schema["weather"]["columns"]["rh_pct"]: [30.0],
+        original_schema["weather"]["columns"]["rain_mm_hour"]: [1.0],
+        original_schema["weather"]["columns"]["wind_speed_ms"]: [18.0],
+        original_schema["weather"]["columns"]["wind_dir_deg"]: [270.0],
+        original_schema["weather"]["columns"]["wind_gust_ms"]: [36.0],
+        original_schema["weather"]["columns"]["soil_moisture"]: [0.4],
+        original_schema["weather"]["columns"]["vpd_kpa"]: [1.2],
+    }
+    pd.DataFrame(original_weather).to_csv(original_raw / original_schema["weather"]["file"], index=False)
+
+    twist_raw = tmp_path / "twist"
+    twist_raw.mkdir()
+    twist_schema = read_schema()
+    twist_schema["weather"]["file"] = "renamed_weather.csv"
+    twist_schema["weather"]["timezone"] = "UTC"
+    twist_schema["weather"]["columns"] = {
+        "time": "clock_utc", "temp_c": "air_temp_f", "rh_pct": "humidity_fraction",
+        "rain_mm_hour": "rain_hour", "wind_speed_ms": "wind_m_s", "wind_dir_deg": "wind_from",
+        "wind_gust_ms": "gust_m_s", "soil_moisture": "soil_fraction", "vpd_kpa": "vpd",
+    }
+    twist_schema["weather"]["units"] = {k: "fixture" for k in twist_schema["weather"]["columns"]}
+    twist_schema["weather"]["transforms"] = {
+        "time": "identity", "temp_c": "fahrenheit_to_celsius", "rh_pct": "fraction_to_percent",
+        "rain_mm_hour": "identity", "wind_speed_ms": "identity", "wind_dir_deg": "wrap_360",
+        "wind_gust_ms": "identity", "soil_moisture": "identity", "vpd_kpa": "identity",
+    }
+    twist_schema_path = tmp_path / "twist_schema.yaml"
+    twist_schema_path.write_text(json.dumps(twist_schema), encoding="utf-8")
+    twist_weather = {
+        "clock_utc": ["2024-02-01T06:30"], "air_temp_f": [77.0], "humidity_fraction": [0.3],
+        "rain_hour": [1.0], "wind_m_s": [5.0], "wind_from": [270.0], "gust_m_s": [10.0],
+        "soil_fraction": [0.4], "vpd": [1.2],
+    }
+    pd.DataFrame(twist_weather).to_csv(twist_raw / "renamed_weather.csv", index=False)
+
+    original = clean_weather(original_raw, original_schema_path, tmp_path / "original_report.json")
+    twist = clean_weather(twist_raw, twist_schema_path, tmp_path / "twist_report.json")
+    numeric_cols = ["temp_c", "rh_pct", "rain_mm_hour", "wind_speed_ms", "wind_dir_deg",
+                    "wind_gust_ms", "soil_moisture", "vpd_kpa"]
+    assert original.time_utc.iloc[0] == twist.time_utc.iloc[0]
+    assert np.allclose(original[numeric_cols].iloc[0], twist[numeric_cols].iloc[0])
+    report = json.loads((tmp_path / "twist_report.json").read_text(encoding="utf-8"))
+    assert report["weather_cleaning"]["transforms_applied"]["temp_c"]["transform"] == "fahrenheit_to_celsius"
+    assert report["weather_cleaning"]["transforms_applied"]["wind_speed_ms"]["transform"] == "identity"
+    assert report["weather_cleaning"]["timezone"]["configured"] == "UTC"
+
+
+def test_terrain_elevation_uses_configured_feet_transform(tmp_path):
+    schema_path = tmp_path / "schema.yaml"
+    raw = _synthetic_raw(tmp_path, schema_path)
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    terrain_path = raw / schema["terrain"]["file"]
+    terrain = pd.read_csv(terrain_path)
+    terrain["elevation_feet"] = terrain.pop("height_local") / 0.3048
+    schema["terrain"]["columns"]["elevation_m"] = "elevation_feet"
+    schema["terrain"]["transforms"]["elevation_m"] = "multiply_by_0.3048"
+    schema_path.write_text(json.dumps(schema), encoding="utf-8")
+    terrain.to_csv(terrain_path, index=False)
+    cleaned = clean_terrain(raw, schema_path, tmp_path / "terrain_report.json")
+    expected = float(terrain.loc[0, "elevation_feet"]) * 0.3048
+    assert np.isclose(cleaned.loc[0, "elevation_m"], expected, atol=0.1)
+
+
+def test_unknown_weather_transform_names_canonical_column(tmp_path):
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    schema = read_schema()
+    schema["weather"]["file"] = "weather.csv"
+    schema["weather"]["transforms"]["temp_c"] = "convert_temperature_magic"
+    schema_path = tmp_path / "schema.yaml"
+    schema_path.write_text(json.dumps(schema), encoding="utf-8")
+    values = {
+        schema["weather"]["columns"]["time"]: ["2024-02-01T12:00"],
+        schema["weather"]["columns"]["temp_c"]: [25.0],
+        schema["weather"]["columns"]["rh_pct"]: [30.0],
+        schema["weather"]["columns"]["rain_mm_hour"]: [0.0],
+        schema["weather"]["columns"]["wind_speed_ms"]: [18.0],
+        schema["weather"]["columns"]["wind_dir_deg"]: [270.0],
+        schema["weather"]["columns"]["wind_gust_ms"]: [25.2],
+        schema["weather"]["columns"]["soil_moisture"]: [0.3],
+        schema["weather"]["columns"]["vpd_kpa"]: [0.3],
+    }
+    pd.DataFrame(values).to_csv(raw / "weather.csv", index=False)
+    with pytest.raises(ValueError, match="weather column 'temp_c'"):
+        clean_weather(raw, schema_path, tmp_path / "report.json")
+
+
+def test_weather_unit_sanity_guard_logs_before_clipping(tmp_path):
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    schema = read_schema()
+    schema["weather"]["file"] = "weather.csv"
+    schema["weather"]["transforms"]["wind_speed_ms"] = "identity"
+    schema_path = tmp_path / "schema.yaml"
+    schema_path.write_text(json.dumps(schema), encoding="utf-8")
+    values = {
+        schema["weather"]["columns"]["time"]: ["2024-02-01T12:00", "2024-02-01T13:00"],
+        schema["weather"]["columns"]["temp_c"]: [80.0, 82.0],
+        schema["weather"]["columns"]["rh_pct"]: [30.0, 35.0],
+        schema["weather"]["columns"]["rain_mm_hour"]: [0.0, 0.0],
+        schema["weather"]["columns"]["wind_speed_ms"]: [50.0, 55.0],
+        schema["weather"]["columns"]["wind_dir_deg"]: [270.0, 270.0],
+        schema["weather"]["columns"]["wind_gust_ms"]: [60.0, 65.0],
+        schema["weather"]["columns"]["soil_moisture"]: [0.3, 0.3],
+        schema["weather"]["columns"]["vpd_kpa"]: [0.3, 0.3],
+    }
+    pd.DataFrame(values).to_csv(raw / "weather.csv", index=False)
+    report_path = tmp_path / "report.json"
+    with pytest.warns(RuntimeWarning, match="UNIT WARNING"):
+        cleaned = clean_weather(raw, schema_path, report_path)
+    report = json.loads(report_path.read_text(encoding="utf-8"))["weather_cleaning"]
+    assert {item["column"] for item in report["unit_warnings"]} == {"temp_c", "wind_speed_ms"}
+    assert report["out_of_range_values_clipped"]["temp_c"] == 2
+    assert cleaned["temp_c"].max() == 65.0
