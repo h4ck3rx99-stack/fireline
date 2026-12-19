@@ -1,4 +1,4 @@
-Read AGENTS.md first. You own web/ and fireline/api/. Branch: agent/frontend.
+Read AGENTS.md first. Contracts: fireline/contracts.py (replay_to_json is the UI contract); synthetic data and a fake replay: `python -m fireline.testworld` -> runs/testworld/replay*.json. You own web/ and fireline/api/. Branch: agent/frontend.
 
 Offline only: no CDN links, no map tiles, no web fonts from the internet. Bundle everything (Vite + React or plain TS is fine; canvas for the grid).
 Screens:

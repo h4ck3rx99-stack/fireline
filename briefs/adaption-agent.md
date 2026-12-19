@@ -1,4 +1,4 @@
-Read AGENTS.md first. You own fireline/copilot/ and fireline/adaption/. Branch: agent/adaption.
+Read AGENTS.md first. Contracts: fireline/contracts.py (replay_to_json is the UI contract); synthetic data and a fake replay: `python -m fireline.testworld` -> runs/testworld/replay*.json. You own fireline/copilot/ and fireline/adaption/. Branch: agent/adaption.
 Adaption use is MANDATORY and judged. It must be meaningful, visible in the UI, and must not break the offline core.
 
 Setup: `pip install adaption` (SDK >= 0.16.0), key in env `ADAPTION_API_KEY` (Settings > API keys). Never commit the key.

@@ -4,6 +4,8 @@ Phase 0 (first 30 min, before spawning anyone):
 - Inspect data/raw/ yourself, briefly. Write fireline/contracts.py (dataclasses GridState, Weather, Unit, UnitType, Action, RunResult + function signatures) and a synthetic 64x64 test world generator in fireline/testworld.py so every worker can start without the real data.
 - Commit to main. Create git worktrees: ../wt-data, ../wt-physics, ../wt-ml, ../wt-frontend on branches agent/<name>.
 
+Phase 0 also: ../wt-adaption on agent/adaption.
+
 Phase 1 — spawn workers in herdr (one pane each, cwd = its worktree) with `herdr agent start --kind <claude|opencode|codex|agy>` (check `herdr agent --help`), give each its briefs/<name>.md:
 - data     -> Codex CLI (API key, cheap mini model)
 - physics  -> OpenCode, opencode/deepseek-v4.1-flash-free

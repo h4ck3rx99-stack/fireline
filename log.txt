@@ -1,0 +1,5 @@
+2026-12-19 [LEAD] Phase 0 start. Solo entry, human is sole reviewer.
+2026-12-19 [LEAD] Data inspected: grid 64x64 clean (2068-2423 m, 64% trees, 24% grass, 235 water cells); weather hourly 2024-01..2026-06 IST km/h, no gaps; FIRMS 13,718 rows 2018-2026 across 3 sats x (archive+nrt), only 271 inside the 6.4 km grid.
+2026-12-19 [LEAD] DECISION: skip Kaggle NDWS; ML validated on FIRMS only (spatial ignition model on grid + temporal fire-danger model on daily weather 2024-26 + FIRMS day-to-day spread check). Briefs + README_DATA updated.
+2026-12-19 [LEAD] DECISION: grid convention [row,col]=[y,x], row 0 north; wind_dir FROM; all times UTC internally.
+2026-12-19 [LEAD] Wrote fireline/contracts.py + fireline/testworld.py + tests/test_contracts.py (9 passed, smoke 0.7 s).
