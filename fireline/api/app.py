@@ -87,13 +87,13 @@ def create_app(
             create_copilot_router(
                 commander=IncidentCommander(),
                 context_provider=ctx_store.get_summary,
-                scenario_runner=_scenario_runner,
                 metrics_provider=ctx_store.get_metrics,
             )
         )
         copilot_mounted = True
-    except Exception:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001
         copilot_mounted = False
+        print(f"[api] copilot router not mounted: {type(e).__name__}: {e}")
 
     # Mount Adaptive Data quality router (GET /adaption/quality)
     adaption_mounted = False

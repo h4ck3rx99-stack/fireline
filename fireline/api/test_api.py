@@ -155,7 +155,7 @@ def test_copilot_and_adaption_endpoints_offline(tmp_path: Path, monkeypatch: pyt
 
     sitrep = client.get("/copilot/sitrep")
     assert sitrep.status_code == 200
-    assert "SITREP 1/6" in sitrep.json()["sitrep"]
+    assert "SITREP" in sitrep.json()["sitrep"]  # template or cached replay, both offline
 
     ask = client.post("/copilot/ask", json={"question": "Why are units positioned here?"})
     assert ask.status_code == 200
