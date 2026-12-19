@@ -1,6 +1,7 @@
 """Build canonical GridState and 10-minute weather using offline NumPy/pandas."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Sequence
 
@@ -20,7 +21,74 @@ def slope_aspect(elevation_m: np.ndarray, cell_m: float = CELL_M) -> tuple[np.nd
     return slope.astype(np.float32), aspect.astype(np.float32)
 
 
+def _simard_emc_percent(temp_c: float | np.ndarray, rh_pct: float | np.ndarray) -> float | np.ndarray:
+    """Simard (1968) EMC regression; its published NFDRS form uses temperature in °F."""
+    temp_c_arr, rh_arr = np.broadcast_arrays(np.asarray(temp_c, dtype=np.float64),
+                                              np.asarray(rh_pct, dtype=np.float64))
+    temp_f = temp_c_arr * (9.0 / 5.0) + 32.0
+    rh = np.clip(np.nan_to_num(rh_arr, nan=50.0), 0.0, 100.0)
+    temp_f = np.nan_to_num(temp_f, nan=68.0)
+    low = 0.03229 + 0.281073 * rh - 0.000578 * rh * temp_f
+    moderate = 2.22749 + 0.160107 * rh - 0.01478 * temp_f
+    high = 21.0606 + 0.005565 * rh**2 - 0.00035 * rh * temp_f - 0.483199 * rh
+    emc = np.where(rh < 10.0, low, np.where(rh < 50.0, moderate, high))
+    emc = np.clip(emc, 0.0, 30.0)
+    return float(emc) if emc.ndim == 0 else emc
+
+
+def fuel_moisture_from_weather(temp_c: float, rh_pct: float,
+                               rain_mm_24h: float = 0.0) -> float:
+    """Estimate dead fine-fuel moisture as EMC/30%, with rain saturation at 10 mm.
+
+    Simard's EMC is on a dry-fuel percent basis. Dividing by the 30% grass
+    moisture of extinction gives the spread-model's 0..1 relative moisture.
+    Recent rain blends that estimate toward saturation, reaching 1 at 10 mm.
+    """
+    emc_pct = float(_simard_emc_percent(temp_c, rh_pct))
+    base = float(np.clip(emc_pct / 30.0, 0.0, 1.0))
+    rain = float(np.clip(np.nan_to_num(rain_mm_24h, nan=0.0), 0.0, 10.0))
+    return float(np.clip(base + (1.0 - base) * (rain / 10.0), 0.0, 1.0))
+
+
+def _moisture_conditions(weather: pd.DataFrame, at_utc: str | None) -> dict:
+    if weather.empty:
+        return {"selection": "fallback_empty_weather", "temp_c": 20.0,
+                "rh_pct": 50.0, "rain_mm_24h": 0.0, "sample_count": 0}
+    indexed = weather.set_index("time_utc").sort_index()
+    rain_24 = indexed["rain_mm_hour"].rolling("24h", closed="right", min_periods=1).sum()
+    if at_utc is not None:
+        target = pd.Timestamp(at_utc)
+        target = target.tz_localize("UTC") if target.tzinfo is None else target.tz_convert("UTC")
+        if target < indexed.index.min() or target > indexed.index.max():
+            raise ValueError(f"at_utc {target.isoformat()} is outside the available weather range")
+        target_index = indexed.index.union(pd.DatetimeIndex([target])).sort_values()
+        interp = indexed[["temp_c", "rh_pct"]].reindex(target_index).interpolate(
+            method="time", limit_direction="both")
+        recent = indexed.loc[(indexed.index > target - pd.Timedelta(hours=24)) &
+                             (indexed.index <= target), "rain_mm_hour"]
+        return {"selection": "requested_at_utc", "at_utc": target.isoformat(),
+                "temp_c": float(interp.loc[target, "temp_c"]),
+                "rh_pct": float(interp.loc[target, "rh_pct"]),
+                "rain_mm_24h": float(recent.sum()), "sample_count": 1}
+
+    local = indexed.index.tz_convert("Asia/Kolkata")
+    dry_mask = (local.month >= 2) & (local.month <= 4) & (local.hour >= 12) & (local.hour < 16)
+    chosen = indexed.loc[dry_mask]
+    selection = "median_Feb-Apr_12:00-16:00_Asia-Kolkata"
+    rain_values = rain_24.loc[chosen.index]
+    if chosen.empty:
+        chosen = indexed
+        rain_values = rain_24
+        selection = "fallback_no_dry-season-hours_median_all_weather"
+    return {"selection": selection, "timezone": "Asia/Kolkata",
+            "temp_c": float(chosen["temp_c"].median()),
+            "rh_pct": float(chosen["rh_pct"].median()),
+            "rain_mm_24h": float(rain_values.median()),
+            "sample_count": int(len(chosen))}
+
+
 def load_world(raw_dir: str | Path, schema_path: str | Path | None = None,
+               at_utc: str | None = None,
                report_path: str | Path = "runs/cleaning_report.json") -> GridState:
     terrain = clean_terrain(raw_dir, schema_path, report_path)
     schema = read_schema(schema_path)
@@ -49,9 +117,29 @@ def load_world(raw_dir: str | Path, schema_path: str | Path | None = None,
     burnable = fuel != FuelClass.NONE
     slope, aspect = slope_aspect(elevation)
     weather = clean_weather(raw_dir, schema_path, report_path)
-    moisture_value = float(weather["soil_moisture"].median()) if len(weather) else 0.3
-    moisture = np.full((h, w), np.clip(moisture_value, 0, 1), dtype=np.float32)
+    moisture_inputs = _moisture_conditions(weather, at_utc)
+    base_moisture = fuel_moisture_from_weather(moisture_inputs["temp_c"],
+                                               moisture_inputs["rh_pct"],
+                                               moisture_inputs["rain_mm_24h"])
+    # South- and west-facing slopes dry modestly faster; flat cells are unchanged.
+    aspect_rad = np.radians(aspect)
+    aspect_score = np.clip((-np.cos(aspect_rad) - np.sin(aspect_rad)) / np.sqrt(2.0), -1.0, 1.0)
+    aspect_score = np.where(slope >= 1.0, aspect_score, 0.0)
+    aspect_multiplier = 1.0 + 0.10 * aspect_score
+    moisture = np.clip(base_moisture * aspect_multiplier, 0.0, 1.0).astype(np.float32)
     moisture[~burnable] = 1.0
+    soil_moisture_value = float(weather["soil_moisture"].median()) if len(weather) else 0.3
+    moisture_source = {"method": "Simard_1968_EMC_percent_divided_by_30_percent",
+                       **moisture_inputs, "emc_pct": float(_simard_emc_percent(
+                           moisture_inputs["temp_c"], moisture_inputs["rh_pct"])),
+                       "base_fuel_moisture": base_moisture,
+                       "aspect_adjustment_pct": 10.0,
+                       "nonwater_grid_min": float(moisture[burnable].min()) if burnable.any() else 1.0,
+                       "nonwater_grid_max": float(moisture[burnable].max()) if burnable.any() else 1.0,
+                       "water_cell_count": int((landcover == 80).sum()),
+                       "water_cells_set_to": 1.0,
+                       "soil_moisture_feature_value": soil_moisture_value,
+                       "soil_moisture_is_separate_feature": True}
     ignition = density * (1.0 - moisture) * (0.5 + 0.5 * slope / max(float(slope.max()), 1e-6))
     if ignition.max() > 0:
         ignition /= ignition.max()
@@ -61,8 +149,15 @@ def load_world(raw_dir: str | Path, schema_path: str | Path | None = None,
                      ignition_prob=np.clip(ignition, 0, 1).astype(np.float32),
                      fuel_class=fuel, lat=lat, lon=lon,
                      meta={"source": "data/raw", "cell_m": CELL_M,
-                           "water_mask": (landcover == 80)})
+                           "water_mask": (landcover == 80),
+                           "soil_moisture": soil_moisture_value,
+                           "fuel_moisture_source": moisture_source})
     grid.validate()
+    report_file = Path(report_path)
+    report = json.loads(report_file.read_text(encoding="utf-8")) if report_file.exists() else {}
+    report["fuel_moisture"] = moisture_source
+    report_file.parent.mkdir(parents=True, exist_ok=True)
+    report_file.write_text(json.dumps(report, indent=2), encoding="utf-8")
     return grid
 
 
