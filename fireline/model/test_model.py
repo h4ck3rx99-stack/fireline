@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from fireline.contracts import FEATURE_COLUMNS, CellState, RiskMaps
@@ -32,8 +33,23 @@ def test_loader_contracts() -> None:
 def test_loader_fires_columns() -> None:
     from fireline.contracts import FIRE_COLUMNS
 
-    fires, _ = load_fires(0)
-    assert list(fires.columns) == list(FIRE_COLUMNS)
+    fires, source = load_fires(0)
+    assert set(FIRE_COLUMNS).issubset(fires.columns)
+    # Real processed fires carry the wide raster indices used for training labels.
+    if source.startswith("processed"):
+        assert {"wide_row", "wide_col"}.issubset(fires.columns)
+
+
+def test_buffered_wide_label() -> None:
+    from fireline.model.loader import _labels_from_wide_fires
+
+    grid_df = pd.DataFrame({"row": np.repeat(np.arange(20), 20),
+                            "col": np.tile(np.arange(20), 20)})
+    fires = pd.DataFrame({"wide_row": [2], "wide_col": [2]})
+    lab = _labels_from_wide_fires(grid_df, fires, buffer_cells=4)
+    assert int(lab.iloc[2 * 20 + 2]) == 1
+    assert int(lab.iloc[15 * 20 + 15]) == 0
+    assert 0 < int(lab.sum()) < len(lab)
 
 
 def test_daily_table() -> None:
@@ -167,6 +183,62 @@ def test_report_writes(tmp_path: Path) -> None:
     )
     for p in paths.values():
         assert Path(p).exists() and Path(p).stat().st_size > 0
+
+
+def test_daily_builder_on_small_weather(tmp_path: Path) -> None:
+    from fireline.model.loader import build_daily_table_from_weather
+
+    t = pd.to_datetime(["2018-01-01T00:00Z", "2018-01-01T00:10Z",
+                        "2018-01-02T00:00Z", "2018-01-02T00:10Z"])
+    csv = tmp_path / "weather.csv"
+    pd.DataFrame({
+        "time_utc": t.astype(str),
+        "wind_speed_ms": [3.0, 5.0, 4.0, 6.0],
+        "temp_c": [20.0, 22.0, 21.0, 23.0],
+        "rh_pct": [50.0, 40.0, 55.0, 45.0],
+        "soil_moisture": [0.3, 0.31, 0.25, 0.24],
+        "vpd_kpa": [1.0, 1.2, 0.9, 1.1],
+        "wind_dir_deg": [350.0, 10.0, 90.0, 90.0],
+        "rain_mm": [0.0, 0.3, 0.0, 0.0],
+    }).to_csv(csv, index=False)
+    fires = pd.DataFrame({"time_utc": ["2018-01-02T06:00Z"]})
+    d = build_daily_table_from_weather(csv, fires)
+    assert len(d) == 2
+    assert set(DAILY_COLUMNS).issubset(d.columns)
+    assert int(d["fire_day"].iloc[0]) == 0 and int(d["fire_day"].iloc[1]) == 1
+    assert d["rain_mm"].iloc[0] > 0 and d["days_since_rain"].iloc[1] == 1
+    assert 0 <= float(d["wind_dir_deg"].iloc[0]) < 360
+
+
+@pytest.mark.skipif(not (Path("data/processed/weather_10min.csv").exists()
+                         and Path("data/processed/fires.csv").exists()),
+                    reason="real processed data not present")
+def test_real_daily_table() -> None:
+    from fireline.model.loader import WEATHER_10MIN_CSV
+
+    d = load_daily(0)
+    assert set(DAILY_COLUMNS).issubset(d.columns)
+    assert d["date"].min() >= pd.Timestamp("2018-01-01", tz="UTC")
+    assert len(d) > 3000 and int(d["fire_day"].sum()) > 0
+    assert d["vpd_kpa"].min() >= 0
+    assert WEATHER_10MIN_CSV.exists()
+
+
+@pytest.mark.skipif(not Path("data/processed/grid.npz").exists(),
+                    reason="real grid not present")
+def test_apply_to_real_grid_and_spread_check(tmp_path: Path) -> None:
+    from fireline.model.apply import apply_to_real_grid, load_real_grid, load_real_weather_series
+    from fireline.model.spread_check import find_multiday_clusters
+
+    grid = load_real_grid()
+    assert grid.shape == (64, 64)
+    weather = load_real_weather_series("2026-04-16T08:00:00Z", 6)
+    assert len(weather) == 6 and weather[0].timestamp_utc is not None
+    s = apply_to_real_grid(n_seeds=2, n_steps=6, out_path=tmp_path / "real_predict.json")
+    assert s["grid"] == [64, 64] and s["weather_steps"] == 6
+    assert s["burn_prob_6h"]["mean"] >= 0
+    clusters = find_multiday_clusters(load_fires(0)[0])
+    assert isinstance(clusters, list)
 
 
 if __name__ == "__main__":
