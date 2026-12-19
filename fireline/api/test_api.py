@@ -106,7 +106,7 @@ def test_simulate_determinism_and_invalid_scenario(tmp_path: Path) -> None:
     assert a["frames"][-1]["state"] == b["frames"][-1]["state"]
 
     client = _make_client(tmp_path)
-    assert client.post("/simulate", json={"scenario": "magic_mode", "seed": 0}).status_code == 400
+    assert client.post("/simulate", json={"scenario": "magic_mode", "seed": 0}).status_code == 422
 
 
 def test_results_reads_real_steady_and_wind_shift_summaries(tmp_path: Path) -> None:
