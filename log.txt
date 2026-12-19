@@ -32,3 +32,13 @@
 2026-12-19 [LEAD] ML round 2 done (35 tests, spatial AUC 0.607 w/ 24.6% buffered positives, temporal AUC 0.859, ignition_prob saturates 0.936, spread check on fallback IoU 0.075). Sent back: unbuffered cell label + baseline, log-odds climatology scaling, spread check on real engine. Merged main into agent/ml.
 2026-12-19 [LEAD] 30-seed REAL grid + real engine, paired opt-greedy: steady burned -49 ha [-77,-21], containment -84 min [-117,-51], resources -18 [-31,-6]; wind shift burned -88 [-241,+65] n.s., containment -58 [-109,-7], travel +10.6 km. Committed on agent/lead; merge after ML (order).
 2026-12-19 [ML] OpenCode Hy4 free hit daily message limit mid-task (resets 21:20). Moved ml worker to Codex GPT-6 Luna (approve-for-me) per brief; it continues from uncommitted edits.
+[ADAPTION] estimate adaptive-data: 12 credits
+[ADAPTION] estimate adaptive-data: 12 credits
+[ADAPTION] spent copilot-inference: 0.0002383 credits
+[ADAPTION] estimate copilot-inference-check: 0.003 credits
+[ADAPTION] spent copilot-inference: 0.00249125 credits
+[ADAPTION] estimate copilot-online-check: 0.0001 credits
+[ADAPTION] spent copilot-inference: 3.74e-06 credits
+[ADAPTION] estimate copilot-sitrep-check: 0.0002 credits
+[ADAPTION] spent copilot-inference: 5.321e-05 credits
+[ADAPTION] note copilot-inference: 2 early Qwen probes returned incomplete before token usage was persisted; exact spend unavailable
