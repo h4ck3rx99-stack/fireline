@@ -1,96 +1,102 @@
-# ML worker handoff — `fireline/model/`
+# ML worker handoff — `fireline/model/` (REAL DATA)
 
-Branch `agent/ml`. Everything is implemented and tested against
-`fireline.testworld`; the real wide-box features are not landed yet, so the
-loader prefers real processed data when it appears and falls back to the
-synthetic stand-in otherwise. No dataset column names appear in this folder —
-only canonical `FEATURE_COLUMNS` / `FIRE_COLUMNS` from `contracts.py` and the
-model-internal daily canonical names in `loader.py`.
+Branch `agent/ml`, main merged in. `fireline/data` is read-only for this worker.
+The loader now uses the real wide raster, cleaned FIRMS detections and the real
+10-minute weather series. Results below are from the actual run, seed 0.
 
 ## What works
 
 | File | Role |
 |---|---|
-| `loader.py` | Switchable loader: `load_training_features`, `load_fires`, `load_daily`, `feature_frame_from_grid`. Real first, testworld fallback. |
-| `ignition.py` | Spatial LightGBM classifier on FEATURE_COLUMNS, 8x8-km spatial block CV (80x80 wide cells; 16x16 for the 64x64 stand-in), negative subsampling (ratio logged), isotonic calibration, ROC-AUC / PR-AUC / Brier / reliability curve. |
-| `temporal.py` | Daily fire-danger LightGBM from daily weather + FIRMS day labels, **time-blocked** (expanding, never shuffled) CV, `danger_from_weather()` and `scale_factor()` to scale `ignition_prob`. |
-| `spread.py` | Monte Carlo burn probability at 1 h / 3 h / 6 h from model-weighted ignition points. Uses `fireline.sim.engine.run` when available; otherwise a self-contained Alexandridis-style fallback CA (clearly labelled in metadata). |
-| `report.py` | `vulnerability = burn_prob_6h x value`, greedy non-max-suppressed top-K zones, metrics CSV/JSON, gain-importance CSVs and self-contained SVG "SHAP-style" ranking plots. |
-| `bundle.py` | Saves boosters as LightGBM text + calibrated metadata via pickle; loads them back. |
-| `inference.py` | `predict(grid, weather) -> RiskMaps` (the `ModelAPI` contract) with a prior-only fallback when no artifact exists. |
-| `train.py`, `__init__.py` | One-command training + lazy package API. |
-| `test_model.py` | 13 pytest tests covering every module. |
+| `loader.py` | Real wide features via `fireline.data.features.load_wide_features(...)`; buffered FIRMS labels from `wide_row`/`wide_col`; real daily table built from `data/processed/weather_10min.csv` + `fires.csv`; testworld fallback retained for tests. |
+| `ignition.py` | LightGBM spatial ignition model on all 978,524 wide cells, **8x8 km spatial block CV** (80x80 cells, 4 folds, 168 blocks), negative subsampling, isotonic calibration, ROC-AUC / PR-AUC / Brier / reliability curve. |
+| `temporal.py` | Daily fire-danger LightGBM, **time-blocked CV** (3 contiguous expanding folds, never shuffled), danger-from-weather scaling of `ignition_prob`. |
+| `spread.py` | Monte Carlo 1/3/6 h burn maps via `fireline.sim.engine.run` when available, otherwise an explicitly labelled fallback CA. |
+| `apply.py` | Loads the real 64x64 GridState + WeatherSeries from `data/processed/` and runs `predict()`; writes `runs/model_report/real_predict.json`. |
+| `spread_check.py` | FIRMS multi-day cluster seed/day-2 evaluation at 375 m (IoU, hit rate); writes `runs/model_report/spread_check.json`. |
+| `report.py`, `bundle.py`, `inference.py`, `train.py`, `test_model.py` | Vulnerability zones, gain-importance SVG/CSV reports, persistence, `predict(grid, weather) -> RiskMaps`, one-command training, 18 model tests. |
 
 ## How to run
 
 ```bash
-python -m pytest -q                 # 22 passed (9 existing + 13 model)
-python -m fireline.model.train      # trains both models, writes artifact + report, ~6 s
-python -m fireline.model.loader     # smoke: loader
-python -m fireline.model.ignition   # smoke: spatial model
-python -m fireline.model.temporal   # smoke: temporal model
-python -m fireline.model.spread     # smoke: Monte Carlo maps
-python -m fireline.model.report     # smoke: report writer
-python -m fireline.model.test_model # pytest for this package
-
-# Inference (replays use this):
-from fireline.model import predict
-risk = predict(grid, weather_series)   # RiskMaps: ignition_prob, burn_prob_1h/3h/6h,
-                                       # vulnerability, top_zones
+python -m pytest -q                    # 35 passed (17 existing + 18 model)
+python -m fireline.model.train         # full real-data train, ~57 s, writes runs/model_artifacts + runs/model_report
+python -m fireline.model.apply         # apply to real grid, write runs/model_report/real_predict.json
+python -m fireline.model.spread_check  # FIRMS multi-day spread check
+python -m fireline.model.loader        # loader smoke
+python -m fireline.model.{ignition,temporal,spread,report,test_model}
 ```
 
-Outputs: `runs/model_artifacts/{bundle.pkl,ignition_lgb.txt,temporal_lgb.txt}`
-and `runs/model_report/{metrics.csv,metrics.json,summary.md,*importance.csv,
-*importance.svg}` (all under ignored `runs/`).
+## REAL validation metrics (seed 0, full training run)
 
-## Validation metrics (synthetic stand-in, seed 0, full training run)
+| Model | Validation | ROC-AUC | PR-AUC | Brier | Positives |
+|---|---|---:|---:|---:|---:|
+| Spatial ignition (wide box) | 4-fold spatial block CV, OOF 978,524 cells, prevalence 0.246 | **0.607** | **0.315** | **0.180** (raw 0.182) | **240,296** ignited cells (738,228 negatives) |
+| Temporal fire danger | 3 time-blocked folds, OOF 2,293 days | **0.859** | **0.802** | **0.137** | **1,126** fire days of 3,275 (rate 0.344) |
 
-| Model | Validation scheme | ROC-AUC | PR-AUC | Brier |
-|---|---|---:|---:|---:|
-| Spatial ignition | 4-fold spatial block CV, OOF 4096 cells, prevalence 0.062 | 0.605 | 0.088 | 0.057 (raw 0.060) |
-| Temporal danger | 3 contiguous time blocks, OOF 2173 days, fire-day rate 0.083 | 0.842 | 0.238 | 0.067 |
+Full figures: `runs/model_report/metrics.json` / `metrics.csv`.
 
-Negatives subsampled at `neg_per_pos=12` (full data neg/pos ≈ 14.7 on the
-stand-in); the exact ratio is logged in `metrics.json -> spatial_ignition.neg_ratio_log`.
-`predict` sanity check on `make_grid(0)`: ignition mean 0.103, burn prob mean
-0.040 @1 h → 0.825 @6 h, 5 top zones.
+**Honest reading:** the spatial ignition model is weak. ROC-AUC 0.607 is only
+moderately better than chance; PR-AUC 0.315 against a 0.246 positive rate is a
+small lift, and Brier 0.180 is barely better than predicting the base rate. The
+buffered 375 m label makes ~25% of wide cells positive, and FIRMS detections are
+heavily clustered, so the task is noisy. The temporal model looks much stronger,
+but its fire-day label is largely a seasonal signal (doy and dry-season weather);
+it should not be read as a causal forecast skill. The two history features were
+kept OUT of the ignition model because they are derived from the same detections
+used as labels (target leakage); enabling them would inflate these numbers.
 
-**These numbers are on synthetic data, not a claim about real FIRMS skill.**
+Negatives were subsampled at `neg_per_pos=12`; with 240k positives that keeps
+essentially all 738k negatives. Predictions are isotonic-calibrated on the
+out-of-block folds (representative prevalence), so no extra prior correction is
+applied.
 
-## Re-running on the new dataset (no code edits)
+## Real-grid application (`python -m fireline.model.apply`)
 
-`train()` calls the loader, which checks, in order:
+Scenario start 2026-04-16T08:00Z (a real FIRMS fire day), 36 x 10-min steps,
+8 MC seeds, fallback CA. Grid 64x64, 3,850 burnable cells:
+raw ignition mean 0.374; after temporal scaling (danger 0.881, factor capped at
+2.5) `ignition_prob` mean 0.936 — **note the saturation**; burn probability mean
+0.0025 @1 h, 0.0030 @3 h, 0.0993 @6 h (max 0.5); 5 vulnerability zones.
+Output: `runs/model_report/real_predict.json`.
 
-1. `fireline.data.features.load_wide_features()` (or `data/processed/wide_features.csv`) for the per-cell FEATURE_COLUMNS table;
-2. `data/processed/fires.csv` for canonical FIRMS detections (uses `wide_row` / `wide_col`, 375 m footprint buffer, to build labels if the table has no `label` column);
-3. `data/processed/daily_weather.csv` for the daily temporal table — needs columns `date,temp_c,rh_pct,vpd_kpa,wind_speed_ms,wind_dir_deg,rain_mm,soil_moisture,days_since_rain,doy_sin,doy_cos,fire_day`;
-4. otherwise `fireline.testworld.{make_grid,make_fires,make_features}`.
+## FIRMS spread check (`python -m fireline.model.spread_check`)
 
-`predict(grid, ...)` needs the canonical GridState. History layers, if the data
-agent attaches them, go in `grid.meta["dist_to_past_fire_m"]` and
-`grid.meta["hist_burn_freq"]` (both 64x64 float arrays).
+7,463 cleaned detections, 145 inside the 64x64 grid. With a 10-cell (1 km)
+association radius and <=1-day gap, **45** day-1/day-2 pairs were found; the top
+10 were evaluated (seed day-1 pixels, 144 sim steps, day-2 cells buffered by
+375 m / 4 cells):
+
+| Measure | Value |
+|---|---:|
+| Mean IoU (simulated vs observed day-2) | **0.075** |
+| Mean hit rate (observed cells reproduced by sim) | **0.099** |
+| Sim source | `model.fallback_ca` (real `fireline.sim.engine` still absent) |
+
+This is weak, as expected: only 145 in-grid detections over 2018-2026, FIRMS
+overpass gaps, a 375 m point footprint on 100 m cells, and an unvalidated
+fallback spread model. It is reported rather than hidden; re-run automatically
+with the real physics engine once `fireline/sim/engine.py` lands.
+
+## Data contract used (no code edits on the next dataset)
+
+- Wide features: `fireline.data.features.load_wide_features(fires, wide_path)` at
+  `data/raw/wide/wide_terrain.npz` — returns FEATURE_COLUMNS + `label`.
+- Fires: `data/processed/fires.csv` — FIRE_COLUMNS plus `wide_row`/`wide_col`;
+  labels are rebuilt here with a 4-cell (375 m) buffer around every detection.
+- Weather: `data/processed/weather_10min.csv` aggregated to UTC days; `fire_day`
+  = any detection that day. No `daily_weather.csv` is required.
+- Inference: canonical GridState (history layers optionally in `grid.meta`).
 
 ## Known gaps
 
-- **History-feature leakage:** in `testworld.make_features`, `hist_burn_freq`
-  and `dist_to_past_fire_m` are derived from the same detections used as the
-  label, so they were excluded by default (AUC fell from a misleading 1.000 to
-  a realistic 0.605). Re-enable with `train_ignition(..., use_history_features=True)`
-  when real *past-only* history is available.
-- **Sim not landed:** `fireline.sim.engine` did not exist yet, so spread maps use
-  the fallback CA. `spread.load_run_fn()` will switch to the real engine
-  automatically once `fireline/sim/engine.py` exists; no code change needed.
-- **Train/serve feature mismatch:** history features at prediction time default
-  to neutral values unless supplied via `grid.meta`. They are currently excluded
-  from the model, which mitigates this.
-- **No SHAP dependency:** the "SHAP-style summary plot" is a gain-ranked SVG bar
-  chart plus CSV, not true SHAP values (only numpy/pandas/sklearn/lightgbm allowed).
-- **Spread check vs FIRMS multi-day clusters** (brief item 0, IoU / hit rate at
-  375 m) is not yet implemented — it needs confirmed real clusters; the
-  machinery to run it (`sim` + MC maps) is in place.
-- **Temporal weather on the stand-in** is synthesized from a deterministic
-  seasonal model; real daily weather from 2018 will replace it via the loader.
-- `predict` uses a fixed MC seed (default 0) so replays are deterministic.
-
-All random calls take an explicit `seed`; no branch switches, pushes or merges
-were performed.
+- Spatial model weak (AUC 0.607); no claim of operational ignition skill.
+- `fireline.sim.engine` is still missing, so both MC maps and the spread check
+  use the fallback CA; it switches over automatically when the sim lands.
+- History features (`dist_to_past_fire_m`, `hist_burn_freq`) excluded by default
+  for leakage; re-enable with `use_history_features=True` only if they are
+  computed from a period strictly before the label detections.
+- Temporal danger saturates `ignition_prob` on high-danger days via the 2.5 cap.
+- SHAP is not an allowed dependency; importance is a gain-based SVG ranking.
+- 375 m buffering is a fixed 4-cell radius; no uncertainty sweep was done.
+- No branch switches, pushes or merges were made by this worker.
