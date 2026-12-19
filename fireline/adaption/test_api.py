@@ -42,8 +42,8 @@ def test_online_refresh_persists_both_datasets_and_running_evaluation(tmp_path, 
     assert result["score_before"] == 9.0 and result["score_after"] == 9.3
     assert result["grade_before"] == result["grade_after"] == "A"
     assert result["improvement_percent"] == 3.3
-    assert len(result["datasets"]) == 2
-    assert [item["row_count"] for item in result["datasets"]] == [1200, 1632]
+    assert len(result["datasets"]) == 3
+    assert [item["row_count"] for item in result["datasets"]] == [1200, 1632, 1632]
     assert calls == [(kind, config["dataset_id"])
                      for config in DATASETS for kind in ("status", "evaluation")]
     cached = json.loads((tmp_path / "runs" / CACHE_NAME).read_text(encoding="utf-8"))

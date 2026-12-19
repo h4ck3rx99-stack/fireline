@@ -17,6 +17,9 @@ DATASETS = (
     {"dataset_id": "75328751-9854-4c0b-a7fc-55711aedd64d",
      "name": "wildfire_real_optimiser_assignments", "source": "raw_optimized_runs",
      "fallback_row_count": 1632},
+    {"dataset_id": "9a2d09fe-561c-4d6a-af84-6a8beab0baf2",
+     "name": "wildfire_real_optimiser_assignments_r2", "source": "raw_optimized_runs_r2",
+     "fallback_row_count": 1632},
 )
 CACHE_NAME = "adaption_quality_cache.json"
 
