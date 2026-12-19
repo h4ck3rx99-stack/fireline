@@ -37,6 +37,8 @@ def main() -> None:
     ap.add_argument("--n-seeds", type=int, default=None)
     ap.add_argument("--world", default="raw", choices=["raw", "test"])
     ap.add_argument("--skip-train", action="store_true")
+    ap.add_argument("--allow-test-fallback", action="store_true",
+                    help="if ingest fails, continue on the SYNTHETIC test world (default: stop)")
     ap.add_argument("--apply-calibration", action="store_true",
                     help="write calibrated params into config/physics.yaml (default: report only)")
     a = ap.parse_args()
@@ -52,7 +54,13 @@ def main() -> None:
             if r.returncode:
                 raise RuntimeError(f"ingest exit {r.returncode}")
         if _stage("ingest", ingest, log) is None and not log[-1]["ok"]:
+            if not a.allow_test_fallback:
+                (run_dir / "pipeline_log.json").write_text(json.dumps({"world": "none", "stages": log}, indent=2))
+                print("[pipeline] STOPPED: ingest failed on real data. Fix schema.yaml / data, or pass "
+                      "--allow-test-fallback to run on the SYNTHETIC world (results would NOT be real).")
+                raise SystemExit(2)
             world = "test"
+            print("[pipeline] WARNING: continuing on the SYNTHETIC test world; results are NOT real data")
     if not a.skip_train:
         def train():
             import subprocess, sys
@@ -62,7 +70,8 @@ def main() -> None:
         _stage("train", train, log)
         def calibrate():
             import subprocess, sys
-            r = subprocess.run([sys.executable, "-m", "fireline.sim.calibrate",
+            r = subprocess.run([sys.executable, "-m", "fireline.sim.calibrate", "--raw", a.raw,
+                                "--fires", str(Path(a.out) / "fires.csv"),
                                 "--write" if a.apply_calibration else "--no-write"])
             if r.returncode:
                 raise RuntimeError(f"calibrate exit {r.returncode}")

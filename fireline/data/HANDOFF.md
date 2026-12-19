@@ -9,7 +9,10 @@
 - `grid.py` loads the canonical 64 x 64 `GridState`, derives slope/aspect, estimates dead-fuel moisture from Simard (1968) EMC normalized by 30% extinction moisture, and offers the all-year Feb-Apr 12:00-16:00 IST median or an explicit `at_utc` condition. Rain in the preceding 24 hours blends moisture toward saturation at 10 mm; aspect adjusts sloped cells by up to ±10%, with water held at 1.0. It normalizes units and timestamps, resamples hourly weather to ten-minute steps, and emits wind u/v components.
 - `features.py` builds the shared `FEATURE_COLUMNS` for the simulation grid, carries `soil_moisture` as its own extra feature, and exposes `load_wide_features(...)` for the wide training raster.
 - `ingest.py` writes `data/processed/grid.npz`, `weather_10min.csv`, `fires.csv`, and `features.csv`. The real-data run produced 471,595 weather steps and 4,096 grid feature rows.
-- `profile.py` writes per-file shape, dtypes, missingness, duplicate counts, unit hints, and coordinate ranges to `runs/profile.md`.
+- `clean.py` applies canonical-column transforms from `schema.yaml` consistently to weather, terrain, and FIRMS data. Supported conversions include Fahrenheit/Kelvin, percent/fraction, common wind units, generic multiply/divide factors, clipping, wrapping, integer rounding, trimming, and nonnegative enforcement. Unknown transform names fail with the table and column in the error. Weather time is localized using the schema timezone (Asia/Kolkata by default) and then converted to UTC; suspicious post-conversion temperature or wind ranges are reported as unit warnings.
+- Terrain fractions can use an explicit canonical-to-raw `fraction_columns` mapping, including unrelated raw header names. `fractions_prefix` remains as a fallback for datasets without that mapping.
+- Every cleaning report records the transform, row count, and changed-value count per canonical column. The latest real-data report is in `runs/cleaning_report.json`.
+- `profile.py` writes per-file shape, dtypes, missingness, duplicate counts, min/median/max and a unit hint for every numeric column, plus likely schema table and canonical-column matches based on header similarity and value ranges, to `runs/profile.md`.
 
 ## Run
 
@@ -31,8 +34,10 @@ The pipeline only requires the project’s NumPy, pandas, and scikit-learn depen
 
 ## Verification
 
-- `python -m pytest -q`: **19 passed** (run through `uv` with Python 3.12 because this worktree has no standalone `python` command).
+- `python -m pytest -q`: **125 passed** (run through `uv` with Python 3.12 because this worktree has no standalone `python` command; 12 upstream scikit-learn deprecation warnings).
+- `fireline/data` tests: **16 passed**, including renamed weather headers with Fahrenheit temperature, m/s winds and UTC timestamps; renamed explicit terrain-fraction headers; terrain feet conversion; unknown-transform errors; unit-warning reports; and p99-based wind unit hints.
 - Real-data ingest completed successfully.
+- Real-data cleaning report lists transforms and counts for each of 16 terrain, 9 weather, and 9 FIRMS canonical columns.
 - The end-to-end test renames terrain, weather, and FIRMS headers and passes the renamed schema file, without changing pipeline code.
 - Ingest, profile, and fetcher smoke entry points completed successfully.
 - Current real-data default fuel moisture is 0.259 median (0.233-0.285 across burnable cells), from median Feb-Apr 12:00-16:00 IST conditions (20.7°C, 41% RH, 0 mm 24-hour rain). The former all-year volumetric soil-moisture median remains a separate feature (0.373).
