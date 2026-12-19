@@ -7,6 +7,12 @@ from fireline.agents.summary import situation_summary
 from fireline.copilot.commander import IncidentCommander, run_optimized_what_if
 
 
+def _source_label(source: str) -> str:
+    if source == "offline_commander":
+        return "offline commander (Adaption-trained)"
+    return source
+
+
 def create_router(commander: IncidentCommander,
                   context_provider: Callable[[], dict[str, Any]],
                   simulation_context_provider: Callable[[], dict[str, Any]] | None = None,
@@ -35,13 +41,16 @@ def create_router(commander: IncidentCommander,
         return snapshot
 
     @router.get("/copilot/sitrep")
-    def get_sitrep() -> dict[str, str]:
+    def get_sitrep() -> dict[str, Any]:
         try:
             summary = current_situation()
             with_source = getattr(commander, "sitrep_with_source", None)
             if callable(with_source):
-                return with_source(summary)
-            return {"sitrep": commander.sitrep(summary), "source": "template"}
+                result = with_source(summary)
+            else:
+                result = {"sitrep": commander.sitrep(summary), "source": "template"}
+            result["source_label"] = _source_label(result.get("source", "template"))
+            return result
         except Exception as exc:
             raise HTTPException(status_code=503, detail="Situation summary unavailable") from exc
 
@@ -57,6 +66,7 @@ def create_router(commander: IncidentCommander,
             result = commander.ask(question, summary, run_scenario,
                                    metrics_provider() if metrics_provider else None)
             result.setdefault("source", "template")
+            result["source_label"] = _source_label(result["source"])
             return result
         except Exception as exc:
             raise HTTPException(status_code=503, detail="Copilot request unavailable") from exc

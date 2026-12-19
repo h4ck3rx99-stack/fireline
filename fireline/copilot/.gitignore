@@ -1,0 +1,5 @@
+.venv/
+.uv-cache/
+.hf-cache/
+base_model/
+.heldout_rows.csv

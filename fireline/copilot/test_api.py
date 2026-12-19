@@ -34,7 +34,8 @@ def test_live_context_is_converted_with_shared_situation_summary(monkeypatch):
                         lambda *args, **kwargs: expected)
     router = create_copilot_router(commander, lambda: raw)
     route = next(route for route in router.routes if route.path == "/copilot/sitrep")
-    assert route.endpoint() == {"sitrep": "offline sitrep", "source": "template"}
+    assert route.endpoint() == {"sitrep": "offline sitrep", "source": "template",
+                                "source_label": "template"}
     assert commander.summary is expected
 
 
@@ -46,4 +47,5 @@ def test_copilot_ask_always_exposes_source():
     router = create_copilot_router(CapturingCommander(), lambda: {})
     route = next(route for route in router.routes if route.path == "/copilot/ask")
     assert route.endpoint({"question": "What is the situation?"}) == {
-        "answer": "local answer", "source": "offline_commander"}
+        "answer": "local answer", "source": "offline_commander",
+        "source_label": "offline commander (Adaption-trained)"}
