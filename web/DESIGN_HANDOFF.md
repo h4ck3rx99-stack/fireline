@@ -86,3 +86,6 @@ Tested against a locally generated replay (`runs/arrtest`, from the eval runner 
 - Arrival-layer colours/legend not yet seen on real-run data (only the test world).
 - Real-event map is fixed at the 64x64 grid, so the small event sits in one corner; no zoom.
 - Per-overpass squares use the API's block coordinates exactly as given (x,y in blocks); assumed x=col, y=row.
+
+# Copilot source badge (agent/design)
+SITREP header and assistant replies show a secondary-text badge from the response `source`: online -> "Adaption online", offline_commander -> "offline commander (Adaption-trained)", cache -> "cached", template -> "offline template"; missing/unknown -> no badge. The SITREP timestamp now uses the frame and run captured when the request starts (with a "what-if" tag for what-if replays), not whatever frame is playing when the reply arrives. `copilot-source.png` was captured with the sitrep response patched in the browser to carry `source: offline_commander` (the backend did not emit the field yet).
