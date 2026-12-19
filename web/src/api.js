@@ -33,6 +33,7 @@ export const api = {
   getResults: (run = "real") => requestJson(`/results?run=${encodeURIComponent(run)}`),
   getCleaningReport: () => requestJson("/cleaning-report"),
   getAdaptionQuality: () => requestJson("/adaption/quality"),
+  getRunMetrics: (id) => requestJson(`/runs/${encodeURIComponent(id)}/metrics`),
   simulateBatch: (payload) => requestJson("/simulate/batch", { method: "POST", body: JSON.stringify(payload) }),
   uploadCsv: (payload) => requestJson("/data/upload", { method: "POST", body: JSON.stringify(payload) }),
   setCopilotContext: (runId, frameIdx, scenario) =>

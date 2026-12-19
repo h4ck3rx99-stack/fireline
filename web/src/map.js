@@ -140,14 +140,7 @@ function renderMap(canvas, o) {
     }
   }
 
-  if (o.showArrival && gs.arrival) {
-    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
-      const a = gs.arrival[r][c];
-      if (a === null || a === undefined || a < 0) continue;
-      ctx.fillStyle = Math.floor(a / 60) % 2 ? "rgba(255,255,255,0.12)" : "rgba(255,255,255,0.26)";
-      ctx.fillRect(c * cell, r * cell, cell + 0.4, cell + 0.4);
-    }
-  }
+  if (o.layer && o.layer !== "none") drawLayer(ctx, gs, cell, o.layer);
   const burning = [];
   for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
     const s = frame.state[r][c];
@@ -168,6 +161,7 @@ function renderMap(canvas, o) {
   }
 
   if (o.builder) drawBuilder(ctx, cell, o.builder);
+  if (o.observations) drawObservations(ctx, cell, o.observations, frame.t);
   // trails: last 6 steps
   const trails = {};
   for (let i = Math.max(0, fi - 6); i <= fi; i++) for (const u of replay.frames[i].units) (trails[u.id] = trails[u.id] || []).push([u.x, u.y]);
@@ -224,4 +218,53 @@ function drawBuilder(ctx, cell, b) {
       glyph(ctx, id.replace(/_\d+$/, ""), q[0], q[1], gsz);
     }
   }
+}
+
+/* Forecast layers (single hue, below the fire): arrival isochrone bands and burn probability. */
+const LAYER_RGB = "150,160,255";
+const ARR_BANDS = [[60, 0.46], [180, 0.30], [360, 0.17]];
+function layerAvailable(gs, layer) {
+  const a = gs && gs.arrival;
+  if (!a || a.error) return false;
+  return layer === "arrival" ? !!a.arrival_min : !!a["p_burn_" + layer.slice(1) + "h"];
+}
+function arrBand(v, cap) {
+  if (v === null || v === undefined || v < 0 || (cap && v >= cap)) return -1;
+  for (let i = 0; i < ARR_BANDS.length; i++) if (v <= ARR_BANDS[i][0]) return i;
+  return -1;
+}
+function drawLayer(ctx, gs, cell, layer) {
+  const a = gs.arrival; if (!layerAvailable(gs, layer)) return;
+  const n = gs.n || 64;
+  if (layer === "arrival") {
+    const g = a.arrival_min, cap = a.horizon_min || 360, band = (r, c) => (r < 0 || c < 0 || r >= n || c >= n ? -1 : arrBand(g[r][c], cap));
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+      const b = band(r, c); if (b < 0) continue;
+      ctx.fillStyle = "rgba(" + LAYER_RGB + "," + ARR_BANDS[b][1] + ")"; ctx.fillRect(c * cell, r * cell, cell + 0.4, cell + 0.4);
+    }
+    ctx.strokeStyle = "rgba(" + LAYER_RGB + ",0.95)"; ctx.lineWidth = 1.5; ctx.beginPath();
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+      const b = band(r, c);
+      if (band(r, c + 1) !== b && (c + 1 < n)) { ctx.moveTo((c + 1) * cell, r * cell); ctx.lineTo((c + 1) * cell, (r + 1) * cell); }
+      if (band(r + 1, c) !== b && (r + 1 < n)) { ctx.moveTo(c * cell, (r + 1) * cell); ctx.lineTo((c + 1) * cell, (r + 1) * cell); }
+    }
+    ctx.stroke();
+  } else {
+    const g = a["p_burn_" + layer.slice(1) + "h"];
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+      const p = g[r][c]; if (!(p > 0.02)) continue;
+      ctx.fillStyle = "rgba(" + LAYER_RGB + "," + Math.min(0.6, p * 0.62).toFixed(3) + ")"; ctx.fillRect(c * cell, r * cell, cell + 0.4, cell + 0.4);
+    }
+  }
+}
+/* Real-event FIRMS observations: outlined squares on the coarse observation grid, latest overpass bold. */
+function drawObservations(ctx, cell, ob, t) {
+  const k = ob.block || 4, past = ob.list.filter((o) => o.t <= t);
+  past.forEach((o, i) => {
+    const last = i === past.length - 1;
+    ctx.lineWidth = last ? 2.5 : 1.25; ctx.strokeStyle = last ? "#FFFFFF" : "rgba(255,255,255,0.45)";
+    ctx.setLineDash(last ? [] : [4, 3]);
+    for (const [bx, by] of o.cells) ctx.strokeRect(bx * k * cell + 1, by * k * cell + 1, k * cell - 2, k * cell - 2);
+  });
+  ctx.setLineDash([]);
 }
