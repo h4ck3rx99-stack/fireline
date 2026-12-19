@@ -62,6 +62,12 @@
 2026-12-19 [ADAPTION] DONE: dataset rebuilt from real optimiser runs (est. 17 credits), FIRELINE_OFFLINE=1 switch.
 2026-12-19 [LEAD] MERGED physics/ml/adaption freeze fixes; fixed api copilot router call (signature drift). Suite 120 passed offline, no credit spend during tests. 22:27 FEATURE FREEZE.
 2026-12-19 [LEAD] FINAL table (runs/final, 30 seeds, real grid): steady opt vs greedy burned -155.8 ha [-275,-37] (-33.6%), containment -104 min [-163,-45]; resources/travel n.s. Wind shift: burned -200 ha [-392,-7] (-22.9%), containment -120 min, resources -35 [-58,-12], travel +5 km n.s. Saved to docs/RESULTS.md.
+[ADAPTION] charged adaptive-data-toy-1200: unreported (running 1000/1200; source=SDK dataset status has no consumed-credit field)
+[ADAPTION] charged adaptive-data-real-1632: unreported (running 0/1632; source=SDK dataset status has no consumed-credit field)
+[ADAPTION] charged copilot-inference: 0.00294656 known credits (historical; source=5 existing spent log entries; 4 usage records confirm 0.0027865, 0.00016006 has no matching usage record)
+[ADAPTION] inference reconciliation: two early Qwen probes remain unpriced per prior note; exact all-in inference total unavailable
+[ADAPTION] charged total: 0.00294656 known credits; dataset and two early inference charges unreported
+[ADAPTION] remaining budget: 1249.99705344 known-only / 1250 credits; exact remaining balance unavailable
 2026-12-19 [LEAD] Human: twist rehearsal now; physics LOEO calibration (apply only if held-out IoU clearly > 0.13 + tests pass); ML seasonality baselines; adaption actual credits; start dashboard.
 2026-12-19 [LEAD] TWIST rehearsal finding #1: weather unit transforms hard-coded (/3.6, IST) not schema-driven; degF would pass silently. Sent to data worker.
 2026-12-19 [LEAD] TWIST rehearsal finding #2: profile.py lacks numeric ranges/unit hints (brief required); needed to spot degF/m/s.
