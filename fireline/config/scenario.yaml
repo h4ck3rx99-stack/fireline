@@ -1,0 +1,20 @@
+# Scenario settings. Twist lever: rule changes (fewer units, no-go zones, wind shift) go here.
+n_steps: 72            # 12 h at 10 min
+n_seeds: 30
+ignitions: 1           # random high-risk ignition points per seed
+burn_steps: 3
+dispatch_delay_steps: 3   # units start responding after 30 min
+weather:
+  source: fixed        # fixed | data (uses the ingested series from start_utc)
+  start_utc: null
+  wind_speed_ms: 6.0
+  wind_dir_deg: 270
+  temp_c: 24
+  rh_pct: 30
+wind_shift:            # adaptability scenario
+  at_step: 24
+  wind_dir_deg: 45
+  wind_speed_ms: 9.0
+no_go_cells: []        # [[x, y], ...] cells units may not enter
+high_risk_quantile: 0.8
+optimiser: {replan_every: 3, horizon: 18, members: 6, w_priority: 1.0, lines: false, ring: true}

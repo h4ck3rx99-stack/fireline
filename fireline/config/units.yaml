@@ -1,0 +1,12 @@
+# Unit types and fleet. Twist lever: change numbers here, never code.
+# 1 step = 10 min, 1 cell = 100 m. Capacity = actions per shift/tank before refill.
+#   ground_crew: trucked in (2 cells/step), hand line ~200 m/h (1 cell / 3 steps), 8 h shift.
+#   engine: 3 cells/step on tracks, 1 tank = 4 wet cells, drafts from nearest water body.
+#   dozer: 1.5 cells/step, ~600 m/h of line, 10 h fuel.
+#   air_tanker: 12 cells/step, 1 drop (3x3 cells) per sortie, refills at nearest water body.
+fleet: {ground_crew: 2, engine: 2, dozer: 1, air_tanker: 1}
+types:
+  ground_crew: {speed_cells_per_step: 2.0, capacity: 16, action_cost: 1.0, cooldown_steps: 2, can_enter_slope_max: 35, actions: [move, firebreak, direct_attack, refill]}
+  engine:      {speed_cells_per_step: 3.0, capacity: 4, action_cost: 2.0, cooldown_steps: 0, can_enter_slope_max: 20, actions: [move, wet_line, direct_attack, refill]}
+  dozer:       {speed_cells_per_step: 1.5, capacity: 60, action_cost: 3.0, cooldown_steps: 0, can_enter_slope_max: 25, actions: [move, firebreak, refill]}
+  air_tanker:  {speed_cells_per_step: 12.0, capacity: 1, action_cost: 10.0, cooldown_steps: 3, can_enter_slope_max: 90, actions: [move, wet_line, direct_attack, refill], reach_cells: 2}

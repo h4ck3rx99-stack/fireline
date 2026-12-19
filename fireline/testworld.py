@@ -61,8 +61,10 @@ def make_grid(seed: int = 0, kind: str = "hills", n: int = GRID_N) -> GridState:
         fuel[rng.random((n, n)) < 0.01] = FuelClass.SHRUB
         # meandering stream + a small reservoir = natural firebreak (~5% water like the real grid)
         path_x = (n * 0.35 + 6 * np.sin(np.arange(n) / 7.0) + rng.normal(0, 0.4, n)).astype(int)
+        stream = np.zeros((n, n), bool)
         for r in range(n):
-            fuel[r, np.clip(path_x[r] - 1, 0, n - 1):np.clip(path_x[r] + 2, 0, n)] = FuelClass.NONE
+            stream[r, np.clip(path_x[r] - 1, 0, n - 1):np.clip(path_x[r] + 2, 0, n)] = True
+        fuel[stream] = FuelClass.NONE
         cy, cx = int(n * 0.7), int(n * 0.75)
         fuel[(yy - cy) ** 2 + (xx - cx) ** 2 < 16] = FuelClass.NONE
     else:
@@ -80,7 +82,12 @@ def make_grid(seed: int = 0, kind: str = "hills", n: int = GRID_N) -> GridState:
     lat0, lon0 = 11.4486, 76.6113
     lat = (lat0 - yy * CELL_M / 111_320.0).astype(np.float32)
     lon = (lon0 + xx * CELL_M / (111_320.0 * np.cos(np.radians(lat0)))).astype(np.float32)
+    travel = np.ones((n, n), np.float32)
+    if kind == "hills":  # two bridges across the stream (cheap to cross although not burnable)
+        for r in (n // 4, 3 * n // 4):
+            travel[r, :][stream[r, :]] = 0.5
     g = GridState(
+        travel_cost=travel,
         elevation_m=elev.astype(np.float32), slope_deg=slope, aspect_deg=aspect,
         fuel_density=dens, fuel_moisture=moist, burnable=burnable,
         state=np.zeros((n, n), np.int8), ignition_prob=ign, fuel_class=fuel,
@@ -181,7 +188,11 @@ def make_units(grid: GridState, counts: dict[str, int] | None = None, seed: int 
     counts = counts or {"ground_crew": 2, "engine": 2, "dozer": 1, "air_tanker": 1}
     n = grid.shape[0]
     ok = np.argwhere(grid.burnable[n - 4:, :] & (grid.slope_deg[n - 4:, :] < 20))
-    by, bx = (n - 2, n // 2) if len(ok) == 0 else (n - 4 + int(ok[len(ok) // 2][0]), int(ok[len(ok) // 2][1]))
+    if len(ok) == 0:
+        by, bx = n - 2, n // 2
+    else:
+        k = int(np.argmin(np.abs(ok[:, 1] - n // 2) + np.abs(ok[:, 0] - 2)))
+        by, bx = n - 4 + int(ok[k][0]), int(ok[k][1])
     units, k = [], 0
     for t, c in counts.items():
         for i in range(c):
