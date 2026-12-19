@@ -94,3 +94,4 @@
 [ADAPTION] spent copilot-inference: 0.00015066 credits
 [ADAPTION] spent copilot-inference: 0.00014924 credits
 2026-12-19 [ML] DONE: predict on real grid now spatially varying (11 levels, max/median 2.8x; matches wide-raster LightGBM, corr 1.000); 122->134 tests. [LEAD] merged agent/ml; re-running final pipeline with risk-weighted ignitions.
+2026-12-19 [LEAD] FINAL table v2 (final2, risk-weighted ignitions): steady opt vs greedy burned -104 ha [-177,-32] (-25.9%), containment -104 min [-158,-50] (-22.9%), resources -24 [-44,-4]; wind shift burned -203 [-368,-39] (-26.2%), containment -119 [-192,-46], resources -40 [-69,-12], travel +6 n.s. docs/RESULTS.md + dashboard updated.
