@@ -10,6 +10,7 @@ import numpy as np
 from fireline.adaption.client import AdaptionGateway
 from fireline.agents.summary import situation_summary
 from fireline.contracts import Action, ActionKind, GridState, Unit, UnitType, Weather
+from fireline.copilot.local_commander import LocalCommander
 
 
 RUN_SCENARIO = Callable[[dict[str, Any]], dict[str, Any]]
@@ -142,10 +143,25 @@ def _wind_from_text(question: str) -> tuple[float, float] | None:
 
 
 class IncidentCommander:
-    def __init__(self, gateway: AdaptionGateway | None = None):
+    def __init__(self, gateway: AdaptionGateway | None = None,
+                 local_commander: LocalCommander | None = None):
         self.gateway = gateway or AdaptionGateway()
+        self.local_commander = local_commander or LocalCommander()
+
+    def _generate(self, prompt: str, instructions: str, fallback: str,
+                  max_output_tokens: int) -> tuple[str, str]:
+        generate_with_source = getattr(self.gateway, "generate_with_source", None)
+        if callable(generate_with_source):
+            return generate_with_source(
+                prompt, instructions, fallback, max_output_tokens=max_output_tokens,
+                offline_fallback=self.local_commander.generate)
+        return self.gateway.generate(prompt, instructions, fallback,
+                                     max_output_tokens=max_output_tokens), "template"
 
     def sitrep(self, summary: dict[str, Any]) -> str:
+        return self.sitrep_with_source(summary)["sitrep"]
+
+    def sitrep_with_source(self, summary: dict[str, Any]) -> dict[str, str]:
         fallback = template_sitrep(summary)
         instructions = (
             "You are Fireline's incident commander. Produce exactly six concise SITREP lines, "
@@ -154,28 +170,30 @@ class IncidentCommander:
             "supported by the JSON, say 'Warnings: none evidenced'. Never invent forecasts, "
             "metrics, or unit availability."
         )
-        return self.gateway.generate(_json(summary), instructions, fallback,
-                                     max_output_tokens=384)
+        text, source = self._generate(_json(summary), instructions, fallback, 384)
+        return {"sitrep": text, "source": source}
 
     def ask(self, question: str, summary: dict[str, Any],
             scenario_runner: RUN_SCENARIO | None = None,
             current_metrics: dict[str, Any] | None = None) -> dict[str, Any]:
         if not question.strip():
-            return {"answer": "Enter a question about the incident or a what-if scenario."}
+            return {"answer": "Enter a question about the incident or a what-if scenario.",
+                    "source": "template"}
         if re.search(r"\bwhat\s+if\b", question, re.I):
             parsed = _wind_from_text(question)
             if parsed is None:
                 return {"answer": "For a wind what-if, include a compass direction and a speed, "
-                                  "for example 'north-east at 40 km/h'."}
+                                  "for example 'north-east at 40 km/h'.", "source": "template"}
             if scenario_runner is None:
                 return {"answer": "The local simulator is unavailable, so I cannot produce "
-                                  "what-if metrics."}
+                                  "what-if metrics.", "source": "template"}
             direction, speed = parsed
             overrides = {"wind_dir_deg": direction, "wind_speed_ms": speed}
             try:
                 scenario_metrics = scenario_runner(overrides)
             except Exception:
-                return {"answer": "The local simulator could not complete this scenario."}
+                return {"answer": "The local simulator could not complete this scenario.",
+                        "source": "template"}
             grounded = {"question": question, "situation": summary,
                         "overrides": overrides,
                         "scenario_metrics": scenario_metrics,
@@ -192,11 +210,10 @@ class IncidentCommander:
                 "invent values. State that this is a local simulator what-if. If current_metrics "
                 "is null, say a numerical comparison is unavailable."
             )
-            answer = self.gateway.generate(_json(grounded), instructions, fallback,
-                                           max_output_tokens=384)
+            answer, source = self._generate(_json(grounded), instructions, fallback, 384)
             return {"answer": answer, "overrides": overrides,
                     "scenario_metrics": scenario_metrics,
-                    "current_metrics": current_metrics}
+                    "current_metrics": current_metrics, "source": source}
 
         prompt = _json({"question": question, "situation": summary})
         fallback = template_sitrep(summary) + "\nI can only answer from the supplied situation summary."
@@ -205,8 +222,8 @@ class IncidentCommander:
             "Do not invent forecasts, causes, actions, or metrics. State when the summary lacks "
             "enough information."
         )
-        return {"answer": self.gateway.generate(prompt, instructions, fallback,
-                                                max_output_tokens=384)}
+        answer, source = self._generate(prompt, instructions, fallback, 384)
+        return {"answer": answer, "source": source}
 
 
 def main() -> None:

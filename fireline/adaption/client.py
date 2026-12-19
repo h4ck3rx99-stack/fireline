@@ -12,7 +12,7 @@ import re
 import threading
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Callable
 
 # Adaption's public Responses API rates, credits per million tokens. Unknown
 # models remain unpriced instead of silently writing a made-up credit total.
@@ -227,59 +227,81 @@ class AdaptionGateway:
         self._record({"kind": "credits_reserved", "job": job,
                       "credits": float(credits), "run_id": run_id})
 
-    def generate(self, prompt: str, instructions: str, fallback: str,
-                 max_output_tokens: int = 700) -> str:
-        """Generate online when possible; cache by exact request and fail closed."""
-        model = self.model
-        path = self._cache_path(model, instructions, prompt)
+    def _read_cached(self, path: Path) -> str | None:
         try:
-            if path.is_file():
-                cached = json.loads(path.read_text(encoding="utf-8"))
-                if isinstance(cached, dict) and isinstance(cached.get("text"), str):
-                    return cached["text"]
+            cached = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(cached, dict) and isinstance(cached.get("text"), str):
+                return cached["text"]
         except (OSError, json.JSONDecodeError):
             pass
+        return None
 
-        client = self.sdk_client()
-        if client is None:
-            return fallback
-        try:
-            response = client.responses.create(
-                model=model,
-                instructions=instructions,
-                input=prompt,
-                max_output_tokens=max_output_tokens,
-                temperature=0.2,
-            )
-            output = str(response.output_text or "").strip()
-            usage = getattr(response, "usage", None)
-            credits = response_credit_usage(model, usage)
-            self._record({
-                "kind": "response", "model": model,
-                "response_id": getattr(response, "id", None),
-                "status": getattr(response, "status", None),
-                "error_code": getattr(getattr(response, "error", None), "code", None),
-                "input_tokens": getattr(usage, "input_tokens", None),
-                "output_tokens": getattr(usage, "output_tokens", None),
-                "reported_cost_usd": getattr(usage, "cost", None),
-                "credits_spent": credits,
-                "credit_measurement": "reported tokens x published model rates",
-            })
-            if credits is not None:
-                with (self.root / "log.txt").open("a", encoding="utf-8") as handle:
-                    handle.write(f"[ADAPTION] spent copilot-inference: {credits:g} credits\n")
-            if not output:
-                return fallback
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps({"text": output}, ensure_ascii=False), encoding="utf-8")
-            return output
-        except Exception as exc:
+    def generate_with_source(
+            self, prompt: str, instructions: str, fallback: str,
+            max_output_tokens: int = 700,
+            offline_fallback: Callable[[str, str, int], str | None] | None = None
+    ) -> tuple[str, str]:
+        """Try online, then the local commander, cache, and finally the template."""
+        model = self.model
+        path = self._cache_path(model, instructions, prompt)
+        if not _offline():
+            client = self.sdk_client()
+            if client is not None:
+                try:
+                    response = client.responses.create(
+                        model=model,
+                        instructions=instructions,
+                        input=prompt,
+                        max_output_tokens=max_output_tokens,
+                        temperature=0.2,
+                    )
+                    output = str(response.output_text or "").strip()
+                    usage = getattr(response, "usage", None)
+                    credits = response_credit_usage(model, usage)
+                    self._record({
+                        "kind": "response", "model": model,
+                        "response_id": getattr(response, "id", None),
+                        "status": getattr(response, "status", None),
+                        "error_code": getattr(getattr(response, "error", None), "code", None),
+                        "input_tokens": getattr(usage, "input_tokens", None),
+                        "output_tokens": getattr(usage, "output_tokens", None),
+                        "reported_cost_usd": getattr(usage, "cost", None),
+                        "credits_spent": credits,
+                        "credit_measurement": "reported tokens x published model rates",
+                    })
+                    if credits is not None:
+                        with (self.root / "log.txt").open("a", encoding="utf-8") as handle:
+                            handle.write(f"[ADAPTION] spent copilot-inference: {credits:g} credits\n")
+                    if output:
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.write_text(json.dumps({"text": output}, ensure_ascii=False),
+                                        encoding="utf-8")
+                        return output, "online"
+                except Exception as exc:
+                    try:
+                        self._record({"kind": "response_fallback", "model": model,
+                                      "error_type": type(exc).__name__})
+                    except Exception:
+                        pass
+
+        if offline_fallback is not None:
             try:
-                self._record({"kind": "response_fallback", "model": model,
-                              "error_type": type(exc).__name__})
+                local_output = offline_fallback(prompt, instructions, max_output_tokens)
             except Exception:
-                pass
-            return fallback
+                local_output = None
+            if isinstance(local_output, str) and local_output.strip():
+                return local_output.strip(), "offline_commander"
+
+        cached_output = self._read_cached(path) if path.is_file() else None
+        if cached_output:
+            return cached_output, "cache"
+        return fallback, "template"
+
+    def generate(self, prompt: str, instructions: str, fallback: str,
+                 max_output_tokens: int = 700) -> str:
+        """Backward-compatible text-only generation entry point."""
+        return self.generate_with_source(prompt, instructions, fallback,
+                                         max_output_tokens)[0]
 
 
 def main() -> None:

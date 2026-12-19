@@ -1,0 +1,41 @@
+{
+  "dataset_id": "9a2d09fe-561c-4d6a-af84-6a8beab0baf2",
+  "dataset_rows": 1632,
+  "dataset_mode": "raw",
+  "model": "Qwen/Qwen3.5-2B",
+  "training_method": "instruction",
+  "data_format": "instruction",
+  "column_mapping": {
+    "prompt": "prompt",
+    "completion": "completion"
+  },
+  "max_iterations": 3,
+  "augmentation_domain_rows": 0,
+  "augmentation_general_rows": 0,
+  "hyperparams": {
+    "training_type": "lora",
+    "n_epochs": 1.0,
+    "learning_rate": 0.00005,
+    "batch_size": "max",
+    "lora_r": 16.0,
+    "lora_alpha": 32.0,
+    "lora_dropout": 0.0,
+    "lora_trainable_modules": "all-linear",
+    "lr_scheduler_type": "cosine",
+    "min_lr_ratio": 0.1,
+    "scheduler_num_cycles": 0.5,
+    "warmup_ratio": 0.03,
+    "max_grad_norm": 1.0,
+    "weight_decay": 0.0,
+    "train_on_inputs": false,
+    "dpo_beta": null,
+    "dpo_normalize_logratios_by_length": null,
+    "rpo_alpha": null,
+    "simpo_gamma": null
+  },
+  "idempotency_key": "fireline-autoscientist-r2-qwen35-2b-9a2d09fe-561c-4d6a-af84-6a8beab0baf2",
+  "credit_estimate": null,
+  "credit_estimate_note": "AutoScientist API has no estimate mode; the lead says the cost appears in the web app order summary.",
+  "launch_status": "not_launched",
+  "approval_required": true
+}

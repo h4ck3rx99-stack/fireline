@@ -47,6 +47,46 @@ def test_gateway_serves_persisted_response_without_constructing_sdk(tmp_path, mo
     assert gateway.generate("cached prompt", "rules", "offline template") == "cached answer"
 
 
+def test_offline_commander_precedes_cache_and_template(tmp_path, monkeypatch):
+    monkeypatch.setenv("FIRELINE_OFFLINE", "1")
+    gateway = AdaptionGateway(tmp_path)
+    path = gateway._cache_path(gateway.model, "rules", "prompt")
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"text": "cached answer"}), encoding="utf-8")
+    text, source = gateway.generate_with_source(
+        "prompt", "rules", "template answer", offline_fallback=lambda *_: "local answer")
+    assert (text, source) == ("local answer", "offline_commander")
+
+
+def test_cache_precedes_template_when_local_commander_is_unavailable(tmp_path, monkeypatch):
+    monkeypatch.setenv("FIRELINE_OFFLINE", "1")
+    gateway = AdaptionGateway(tmp_path)
+    path = gateway._cache_path(gateway.model, "rules", "prompt")
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"text": "cached answer"}), encoding="utf-8")
+    text, source = gateway.generate_with_source(
+        "prompt", "rules", "template answer", offline_fallback=lambda *_: None)
+    assert (text, source) == ("cached answer", "cache")
+
+
+def test_online_response_precedes_local_commander_and_cache(tmp_path, monkeypatch):
+    monkeypatch.delenv("FIRELINE_OFFLINE", raising=False)
+    gateway = AdaptionGateway(tmp_path)
+    path = gateway._cache_path(gateway.model, "rules", "prompt")
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"text": "cached answer"}), encoding="utf-8")
+
+    class Responses:
+        @staticmethod
+        def create(**kwargs):
+            return SimpleNamespace(output_text="online answer", usage=None, id="response-1")
+
+    monkeypatch.setattr(gateway, "sdk_client", lambda: SimpleNamespace(responses=Responses()))
+    text, source = gateway.generate_with_source(
+        "prompt", "rules", "template answer", offline_fallback=lambda *_: "local answer")
+    assert (text, source) == ("online answer", "online")
+
+
 def test_credit_events_are_saved_as_json(tmp_path):
     gateway = AdaptionGateway(tmp_path)
     gateway.record_credit_estimate("adaptive-data", 4)
