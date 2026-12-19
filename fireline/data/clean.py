@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
+import tempfile
 from typing import Any
 import warnings
 
@@ -21,15 +23,42 @@ def read_schema(schema_path: str | Path | None = None) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _report_read(report_path: str | Path) -> dict[str, Any]:
+def _report_read(report_path: str | Path | None) -> dict[str, Any]:
+    if report_path is None:
+        return {}
     path = Path(report_path)
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    try:
+        report = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return {}
+    return report if isinstance(report, dict) else {}
 
 
-def _report_write(report_path: str | Path, report: dict[str, Any]) -> None:
+def _report_write(report_path: str | Path | None, report: dict[str, Any]) -> None:
+    if report_path is None:
+        return
     path = Path(report_path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         prefix=f".{path.name}.", suffix=".tmp",
+                                         delete=False) as temp_file:
+            temp_path = Path(temp_file.name)
+            json.dump(report, temp_file, indent=2, default=str)
+            temp_file.flush()
+            os.fsync(temp_file.fileno())
+        os.replace(temp_path, path)
+    finally:
+        if temp_path is not None and temp_path.exists():
+            temp_path.unlink()
+
+
+def _report_update(report_path: str | Path | None, section: str,
+                   value: dict[str, Any]) -> None:
+    report = _report_read(report_path)
+    report[section] = value
+    _report_write(report_path, report)
 
 
 def _confidence_values(raw: pd.Series, mapping: dict[str, float]) -> pd.Series:
@@ -175,7 +204,7 @@ def _fit_grid_coordinates(grid: pd.DataFrame, targets: np.ndarray) -> tuple[np.n
 
 
 def clean_terrain(raw_dir: str | Path, schema_path: str | Path | None = None,
-                  report_path: str | Path = "runs/cleaning_report.json") -> pd.DataFrame:
+                  report_path: str | Path | None = None) -> pd.DataFrame:
     schema = read_schema(schema_path)
     spec = schema["terrain"]
     raw = pd.read_csv(Path(raw_dir) / spec["file"])
@@ -293,7 +322,7 @@ def clean_terrain(raw_dir: str | Path, schema_path: str | Path | None = None,
 
 
 def clean_weather(raw_dir: str | Path, schema_path: str | Path | None = None,
-                  report_path: str | Path = "runs/cleaning_report.json") -> pd.DataFrame:
+                  report_path: str | Path | None = None) -> pd.DataFrame:
     schema = read_schema(schema_path)
     spec = schema["weather"]
     raw = pd.read_csv(Path(raw_dir) / spec["file"])
@@ -450,7 +479,7 @@ def math_floor(value: float) -> int:
 
 def load_fires(raw_dir: str | Path, schema_path: str | Path | None = None,
                grid_frame: pd.DataFrame | None = None, wide_npz: str | Path | None = None,
-               report_path: str | Path = "runs/cleaning_report.json") -> pd.DataFrame:
+               report_path: str | Path | None = None) -> pd.DataFrame:
     """Read six archive/NRT FIRMS exports and normalize to the contract columns."""
     from sklearn.neighbors import KDTree
 

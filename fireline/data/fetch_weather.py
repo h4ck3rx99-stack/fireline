@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import argparse
 import csv
-import json
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import requests
+
+from fireline.data.clean import _report_read, _report_write
 
 URL = "https://archive-api.open-meteo.com/v1/archive"
 VARIABLES = ("temperature_2m", "relative_humidity_2m", "precipitation",
@@ -44,7 +45,7 @@ def _csv_range(path: Path) -> tuple[str | None, str | None]:
     return first, last
 
 
-def fetch(out: Path, report_path: Path) -> dict:
+def fetch(out: Path, report_path: Path | None = None) -> dict:
     weather_path = out / "weather_hourly_ooty.csv"
     old_range = _csv_range(weather_path)
     session = requests.Session()
@@ -68,10 +69,9 @@ def fetch(out: Path, report_path: Path) -> dict:
              "timezone": "Asia/Kolkata", "wind_speed_unit": "km/h", "hourly_rows": len(hourly["time"]),
              "old_range_before_refresh": list(old_range), "new_range": list(new_range),
              "fetched_at_utc": datetime.now(timezone.utc).isoformat()}
-    report_path.parent.mkdir(parents=True, exist_ok=True)
-    report = json.loads(report_path.read_text(encoding="utf-8")) if report_path.exists() else {}
+    report = _report_read(report_path)
     report.setdefault("fetches", {})["weather_2018_refresh"] = entry
-    report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    _report_write(report_path, report)
     print(f"wrote {weather_path}: {len(hourly['time'])} hourly rows, {new_range[0]} through {new_range[1]}")
     return entry
 
