@@ -51,3 +51,6 @@
 2026-12-19 [LEAD] Human tasks before 22:30 freeze: (1) ML new features (access/dryness/aspect/month/prior-year burn freq, no leakage), keep LGBM only if beats logistic; (2) physics: spread validation at ~400 m vs persistence + no-wind/slope sim (IoU/P/R); (3) lead: final 30-seed table with % change.
 2026-12-19 [PHYSICS] OpenCode DeepSeek free hit daily limit (reset 21:34); moved physics to Codex GPT-6 Luna for spread validation task.
 2026-12-19 [LEAD] eval/report.py (final table) + runner uses fireline.model.predict ignition_prob on real grid (mean 0.019 burnable). Committed on main.
+[ADAPTION] spent copilot-inference: 0.00016006 credits
+2026-12-19 [LEAD] MERGED agent/frontend -> main (110 pass, 1 fail: copilot test goes live because client reads .env). Sent adaption: FIRELINE_OFFLINE=1 switch + offline-by-default tests. ML tests fail without data/processed (fresh clone) - to fix.
+2026-12-19 [ADAPTION] estimate adaptive-data (real optimiser runs): 17 credits (<=100, no approval needed)
