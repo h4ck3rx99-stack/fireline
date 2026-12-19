@@ -6,6 +6,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from fireline.contracts import METRIC_KEYS
+
 RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 DEFAULT_RUNS_DIR = Path("runs")
 EVAL_CANDIDATES = ("eval_summary.json", "monte_carlo.json", "results.json")
@@ -26,12 +28,15 @@ def _replay_summary(run_id: str, path: Path, data: dict[str, Any], runs_dir: Pat
         rel = str(path).replace("\\", "/")
     return {
         "run_id": run_id,
+        "folder": path.parent.name,
         "scenario": meta.get("scenario", "unknown"),
+        "weather_mode": meta.get("weather") or meta.get("weather_mode") or ("wind_shift" if path.stem.endswith("_wind_shift") else "steady"),
         "seed": meta.get("seed", 0),
         "dt_min": meta.get("dt_min", 10),
         "n_frames": len(frames),
         "fake": bool(meta.get("fake", False)),
-        "source": meta.get("source", "unknown"),
+        "source": meta.get("source") or meta.get("world") or "unknown",
+        "backend": meta.get("backend") or meta.get("sim") or "unknown",
         "wind_shift_step": meta.get("wind_shift_step"),
         "metrics": data.get("metrics") or {},
         "path": rel,
@@ -55,7 +60,7 @@ def _candidate_replay_files(runs_dir: Path) -> list[tuple[str, Path]]:
             if rid not in seen_ids:
                 seen_ids.add(rid)
                 found.append((rid, main_replay))
-        # Also expose scenario variants like runs/testworld/replay_optimised.json
+        # Expose scenario variants like runs/real/replay_optimised.json & replay_optimised_wind_shift.json
         for variant in sorted(sub.glob("replay_*.json")):
             suffix = variant.stem.removeprefix("replay_")
             rid = f"{sub.name}__{suffix}"
@@ -73,8 +78,18 @@ def list_runs(runs_dir: Path = DEFAULT_RUNS_DIR) -> list[dict[str, Any]]:
         except (OSError, json.JSONDecodeError):
             continue
         items.append(_replay_summary(run_id, path, data, runs_dir))
-    # Sort newest simulated runs first, keeping testworld visible
-    items.sort(key=lambda r: (r["run_id"].startswith("testworld"), -r["mtime"], r["run_id"]))
+    # Prioritize real pipeline runs first, then simulated runs, then testworld
+    def _sort_key(r: dict[str, Any]) -> tuple[int, float, str]:
+        rid = r["run_id"]
+        if rid == "real" or rid.startswith("real__"):
+            group = 0
+        elif rid == "testworld" or rid.startswith("testworld__"):
+            group = 2
+        else:
+            group = 1
+        return (group, -r["mtime"], rid)
+
+    items.sort(key=_sort_key)
     return items
 
 
@@ -93,7 +108,7 @@ def resolve_replay_path(run_id: str, runs_dir: Path = DEFAULT_RUNS_DIR) -> Path 
     if str(direct).startswith(str(base)) and direct.is_file():
         return direct
 
-    # Also allow lookup by meta.run_id if someone passes "fake_optimised_0"
+    # Also allow lookup by meta.run_id if someone passes "real_steady_optimised_0"
     for _, path in _candidate_replay_files(runs_dir):
         try:
             meta = json.loads(path.read_text(encoding="utf-8")).get("meta") or {}
@@ -145,7 +160,71 @@ def load_cleaning_report(runs_dir: Path = DEFAULT_RUNS_DIR) -> dict[str, Any]:
     }
 
 
-def load_eval_results(runs_dir: Path = DEFAULT_RUNS_DIR) -> dict[str, Any] | None:
+def list_eval_runs(runs_dir: Path = DEFAULT_RUNS_DIR) -> list[str]:
+    if not runs_dir.exists():
+        return []
+    names: list[str] = []
+    for sub in sorted(runs_dir.iterdir()):
+        if not sub.is_dir():
+            continue
+        if (sub / "summary_steady.json").is_file() or (sub / "summary_wind_shift.json").is_file():
+            names.append(sub.name)
+    # Put 'real' first if present
+    if "real" in names:
+        names.remove("real")
+        names.insert(0, "real")
+    return names
+
+
+def _discover_replays_in_run(run_dir: Path) -> dict[str, str]:
+    out: dict[str, str] = {}
+    if not run_dir.is_dir():
+        return out
+    folder = run_dir.name
+    for p in sorted(run_dir.glob("replay_*.json")):
+        suffix = p.stem.removeprefix("replay_")
+        out[suffix] = f"{folder}__{suffix}"
+    return out
+
+
+def load_eval_results(runs_dir: Path = DEFAULT_RUNS_DIR, run: str = "real") -> dict[str, Any] | None:
+    available = list_eval_runs(runs_dir)
+    chosen: str | None = None
+    if run and RUN_ID_RE.match(run) and run in available:
+        chosen = run
+    elif "real" in available:
+        chosen = "real"
+    elif available:
+        chosen = available[0]
+
+    if chosen is not None:
+        run_dir = runs_dir / chosen
+        steady_path = run_dir / "summary_steady.json"
+        shift_path = run_dir / "summary_wind_shift.json"
+        steady = json.loads(steady_path.read_text(encoding="utf-8")) if steady_path.is_file() else None
+        wind_shift = json.loads(shift_path.read_text(encoding="utf-8")) if shift_path.is_file() else None
+        primary = steady or wind_shift
+        if primary is not None:
+            return {
+                "fake": False,
+                "run": chosen,
+                "available_runs": available,
+                "world": primary.get("world"),
+                "n_seeds": primary.get("n_seeds"),
+                "seconds": primary.get("seconds"),
+                "metric_keys": list(METRIC_KEYS),
+                "steady": steady,
+                "wind_shift": wind_shift,
+                "scenarios": (steady or {}).get("scenarios") or (wind_shift or {}).get("scenarios") or {},
+                "paired_opt_minus_base": (steady or {}).get("paired_opt_minus_base") or (wind_shift or {}).get("paired_opt_minus_base") or {},
+                "replays": _discover_replays_in_run(run_dir),
+                "paths": {
+                    "steady": str(steady_path).replace("\\", "/") if steady_path.is_file() else None,
+                    "wind_shift": str(shift_path).replace("\\", "/") if shift_path.is_file() else None,
+                },
+            }
+
+    # Legacy single-file summary fallback
     for name in EVAL_CANDIDATES:
         path = runs_dir / name
         if path.is_file():
@@ -153,5 +232,5 @@ def load_eval_results(runs_dir: Path = DEFAULT_RUNS_DIR) -> dict[str, Any] | Non
                 data = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
                 continue
-            return {"fake": False, "path": str(path).replace("\\", "/"), **data}
+            return {"fake": False, "run": path.stem, "available_runs": available, "path": str(path).replace("\\", "/"), **data}
     return None

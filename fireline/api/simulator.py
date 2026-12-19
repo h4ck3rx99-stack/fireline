@@ -1,13 +1,17 @@
-"""Deterministic stand-in simulator for the API until sim/agents/eval land.
+"""Simulation engine wrapper for the FastAPI server.
 
-Strictly obeys `fireline.contracts` (`replay_to_json`, `METRIC_KEYS`, `SCENARIOS`).
-All randomness is seeded. Honors wind overrides, mid-run wind shifts, custom
-clicked ignitions, and unit count overrides so every UI control works end-to-end.
+Uses the real backend (`fireline.eval.runner`: `load_world`, `load_yaml`,
+`unit_types_from_cfg`, `make_weather`, `run_one`) and returns exact
+`fireline.contracts.replay_to_json` output. Falls back to the synthetic
+`testworld` stand-in only if real backend imports fail.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
+import threading
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -38,6 +42,10 @@ DEFAULT_UNIT_COUNTS: dict[str, int] = {
 }
 
 DEFAULT_N_STEPS = 72
+DEFAULT_RAW_DIR = Path("data/raw")
+
+_WORLD_CACHE_LOCK = threading.Lock()
+_RAW_WORLD_CACHE: dict[str, tuple[GridState, list[Weather] | None]] = {}
 
 
 def _normalize_ignitions(raw: Any, n: int = GRID_N) -> list[tuple[int, int]] | None:
@@ -75,13 +83,13 @@ def normalize_overrides(overrides: dict[str, Any] | None) -> dict[str, Any]:
     ov = overrides or {}
     n_steps = int(ov.get("n_steps", DEFAULT_N_STEPS))
     n_steps = max(12, min(180, n_steps))
-    wind_speed_ms = float(max(0.0, min(30.0, float(ov.get("wind_speed_ms", 5.0)))))
+    wind_speed_ms = float(max(0.0, min(30.0, float(ov.get("wind_speed_ms", 6.0)))))
     wind_dir_deg = float(float(ov.get("wind_dir_deg", 270.0)) % 360.0)
     temp_c = float(max(0.0, min(50.0, float(ov.get("temp_c", 24.0)))))
-    rh_pct = float(max(5.0, min(100.0, float(ov.get("rh_pct", 35.0)))))
+    rh_pct = float(max(5.0, min(100.0, float(ov.get("rh_pct", 30.0)))))
     rain_mm = float(max(0.0, min(50.0, float(ov.get("rain_mm", 0.0)))))
 
-    shift_raw = ov.get("shift_at_step", n_steps // 2)
+    shift_raw = ov.get("shift_at_step")
     shift_at_step: int | None
     if shift_raw is None or shift_raw == "" or shift_raw is False:
         shift_at_step = None
@@ -96,7 +104,7 @@ def normalize_overrides(overrides: dict[str, Any] | None) -> dict[str, Any]:
     )
 
     ignitions = _normalize_ignitions(ov.get("ignitions"))
-    unit_counts = _normalize_unit_counts(ov.get("unit_counts"))
+    unit_counts = _normalize_unit_counts(ov.get("unit_counts")) if "unit_counts" in ov else None
 
     return {
         "n_steps": n_steps,
@@ -110,16 +118,219 @@ def normalize_overrides(overrides: dict[str, Any] | None) -> dict[str, Any]:
         "shift_speed_ms": None if shift_speed_ms is None else round(shift_speed_ms, 2),
         "ignitions": ignitions,
         "unit_counts": unit_counts,
+        "_raw_keys": sorted(str(k) for k in ov.keys()),
     }
 
 
 def _short_override_hash(ov: dict[str, Any]) -> str:
-    payload = json.dumps(ov, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    clean = {k: v for k, v in ov.items() if not k.startswith("_")}
+    payload = json.dumps(clean, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha1(payload).hexdigest()[:6]
 
 
+def _weather_to_meta(weather: list[Weather]) -> list[dict[str, Any]]:
+    return [
+        {
+            "t": int(w.t_min),
+            "wind_speed_ms": round(float(w.wind_speed_ms), 2),
+            "wind_dir_deg": round(float(w.wind_dir_deg), 1),
+            "temp_c": round(float(w.temp_c), 1),
+            "rh_pct": round(float(w.rh_pct), 1),
+            "rain_mm": round(float(w.rain_mm), 2),
+        }
+        for w in weather
+    ]
+
+
+_RAW_GRID_CACHE: dict[str, GridState] = {}
+
+
+def _load_eval_world(
+    runner: Any,
+    seed: int,
+    raw_dir: Path = DEFAULT_RAW_DIR,
+    need_weather_series: bool = False,
+    world_pref: str = "raw",
+) -> tuple[str, GridState, list[Weather] | None]:
+    """Load real 'raw' world if available (cached), else fall back to 'test'.
+
+    When `need_weather_series` is False (fixed/overridden weather), loads only
+    the 64x64 grid (~0.36 s) instead of parsing 471k weather rows (~94 s).
+    """
+    if world_pref == "test":
+        g, s = runner.load_world("test", None, seed=seed)
+        return "test", g, s
+
+    key = str(raw_dir.resolve())
+    with _WORLD_CACHE_LOCK:
+        if need_weather_series and key in _RAW_WORLD_CACHE:
+            g, s = _RAW_WORLD_CACHE[key]
+            return "raw", g.copy(), (list(s) if s is not None else None)
+        if not need_weather_series and key in _RAW_GRID_CACHE:
+            return "raw", _RAW_GRID_CACHE[key].copy(), None
+
+    if raw_dir.exists():
+        if not need_weather_series:
+            try:
+                from fireline.data import ingest
+
+                g = ingest.load_world(raw_dir)
+                with _WORLD_CACHE_LOCK:
+                    _RAW_GRID_CACHE[key] = g.copy()
+                return "raw", g.copy(), None
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            g, s = runner.load_world("raw", str(raw_dir), seed=seed)
+            with _WORLD_CACHE_LOCK:
+                _RAW_WORLD_CACHE[key] = (g.copy(), list(s) if s is not None else None)
+                _RAW_GRID_CACHE[key] = g.copy()
+            return "raw", g.copy(), (list(s) if s is not None else None)
+        except Exception:  # noqa: BLE001
+            pass
+
+    g, s = runner.load_world("test", None, seed=seed)
+    return "test", g, s
+
+
+def simulate_with_runner(
+    scenario: str,
+    seed: int,
+    overrides: dict[str, Any] | None,
+    run_id: str | None,
+    raw_dir: Path = DEFAULT_RAW_DIR,
+) -> dict[str, Any]:
+    """Run one simulation via `fireline.eval.runner` and return `replay_to_json`."""
+    from fireline.eval import runner  # local import so fallback still works if unavailable
+
+    raw_ov = overrides or {}
+    ov = normalize_overrides(raw_ov)
+    raw_keys = set(ov.pop("_raw_keys"))
+
+    sc = copy.deepcopy(runner.load_yaml("scenario.yaml") or {})
+    ucfg = copy.deepcopy(runner.load_yaml("units.yaml") or {})
+    types = runner.unit_types_from_cfg(ucfg)
+
+    # Apply unit count overrides on top of config fleet
+    cfg_fleet = ucfg.get("fleet") or dict(DEFAULT_UNIT_COUNTS)
+    fleet = dict(cfg_fleet)
+    if ov["unit_counts"] is not None:
+        fleet = dict(ov["unit_counts"])
+
+    # Apply scenario horizon & weather overrides
+    n_steps = int(ov["n_steps"]) if "n_steps" in raw_keys else int(sc.get("n_steps", DEFAULT_N_STEPS))
+    sc["n_steps"] = max(12, min(180, n_steps))
+
+    w_cfg = dict(sc.get("weather") or {})
+    if {"wind_speed_ms", "wind_dir_deg", "temp_c", "rh_pct", "rain_mm"} & raw_keys:
+        w_cfg["source"] = "fixed"
+    if "wind_speed_ms" in raw_keys:
+        w_cfg["wind_speed_ms"] = ov["wind_speed_ms"]
+    if "wind_dir_deg" in raw_keys:
+        w_cfg["wind_dir_deg"] = ov["wind_dir_deg"]
+    if "temp_c" in raw_keys:
+        w_cfg["temp_c"] = ov["temp_c"]
+    if "rh_pct" in raw_keys:
+        w_cfg["rh_pct"] = ov["rh_pct"]
+    sc["weather"] = w_cfg
+
+    shift = False
+    ws_cfg = dict(sc.get("wind_shift") or {})
+    if "shift_at_step" in raw_keys:
+        if ov["shift_at_step"] is not None:
+            shift = True
+            ws_cfg["at_step"] = min(int(ov["shift_at_step"]), sc["n_steps"] - 1)
+        else:
+            shift = False
+    elif ws_cfg.get("at_step"):
+        shift = False  # default to steady unless caller enables shift_at_step
+    if "shift_dir_deg" in raw_keys:
+        ws_cfg["wind_dir_deg"] = ov["shift_dir_deg"]
+    if "shift_speed_ms" in raw_keys and ov["shift_speed_ms"] is not None:
+        ws_cfg["wind_speed_ms"] = ov["shift_speed_ms"]
+    sc["wind_shift"] = ws_cfg
+
+    need_series = w_cfg.get("source") == "data"
+    world_pref = str(raw_ov.get("world", "raw"))
+    world_name, grid0, series = _load_eval_world(
+        runner,
+        seed=seed,
+        raw_dir=raw_dir,
+        need_weather_series=need_series,
+        world_pref=world_pref,
+    )
+    weather = runner.make_weather(sc, sc["n_steps"], seed, shift=shift, series=series)
+    if "rain_mm" in raw_keys and ov["rain_mm"] > 0:
+        weather = [w.with_overrides(rain_mm=ov["rain_mm"]) for w in weather]
+
+    # High-risk mask (matches runner.evaluate)
+    hr_score = grid0.ignition_prob * grid0.value * grid0.burnable
+    if grid0.burnable.any():
+        high_risk = (hr_score >= np.quantile(hr_score[grid0.burnable], sc.get("high_risk_quantile", 0.8))) & grid0.burnable
+    else:
+        high_risk = np.zeros_like(grid0.burnable, dtype=bool)
+
+    # Extra ignitions [[x, y], ...] applied onto grid0 before runner.run_one
+    grid_start = grid0
+    extra_ign = ov["ignitions"]
+    if extra_ign:
+        n = grid0.shape[0]
+        clamped = [(max(0, min(n - 1, x)), max(0, min(n - 1, y))) for x, y in extra_ign]
+        grid_start = ignite(grid0, cells=clamped, seed=seed, burn_steps=int(sc.get("burn_steps", 3)))
+
+    if run_id is None:
+        h = _short_override_hash({
+            **ov,
+            "n_steps": sc["n_steps"],
+            "unit_counts": fleet,
+            "shift": shift,
+            "shift_at_step": ws_cfg.get("at_step") if shift else None,
+        })
+        run_id = f"sim_{scenario}_s{seed}_{h}"
+
+    res, _gfin = runner.run_one(
+        scenario=scenario,
+        grid0=grid_start,
+        weather=weather,
+        seed=seed,
+        sc=sc,
+        types=types,
+        fleet=fleet,
+        high_risk=high_risk,
+        run_id=run_id,
+    )
+    res.meta.update({
+        "fake": False,
+        "backend": "eval_runner",
+        "world": world_name,
+        "wind_shift_step": int(ws_cfg["at_step"]) if shift and ws_cfg.get("at_step") else None,
+        "wind_shift_dir_deg": float(ws_cfg.get("wind_dir_deg", 45.0)),
+        "wind_shift_speed_ms": ws_cfg.get("wind_speed_ms"),
+        "high_risk_cells": int(high_risk.sum()),
+        "overrides": {
+            "n_steps": sc["n_steps"],
+            "wind_speed_ms": float(w_cfg.get("wind_speed_ms", 6.0)),
+            "wind_dir_deg": float(w_cfg.get("wind_dir_deg", 270.0)),
+            "temp_c": float(w_cfg.get("temp_c", 24.0)),
+            "rh_pct": float(w_cfg.get("rh_pct", 30.0)),
+            "rain_mm": float(ov["rain_mm"]),
+            "shift_at_step": int(ws_cfg["at_step"]) if shift and ws_cfg.get("at_step") else None,
+            "shift_dir_deg": float(ws_cfg.get("wind_dir_deg", 45.0)),
+            "shift_speed_ms": ws_cfg.get("wind_speed_ms"),
+            "ignitions": extra_ign,
+            "unit_counts": fleet,
+        },
+        "weather": _weather_to_meta(weather),
+    })
+    return replay_to_json(
+        {"source": world_name, "world": world_name, "weather_mode": "wind_shift" if shift else "steady"},
+        grid0,
+        res,
+    )
+
+
+# ------------------------------------------------------------------ fallback (only if imports fail)
 def _toy_spread_step(g: GridState, w: Weather, rng: np.random.Generator) -> None:
-    """Stand-in spread rule biased by wind direction, speed, slope, fuel density, and wetness."""
     burning = g.state == CellState.BURNING
     if not burning.any():
         return
@@ -138,7 +349,6 @@ def _toy_spread_step(g: GridState, w: Weather, rng: np.random.Generator) -> None
         slope_term = np.exp(np.clip(1.4 * slope_ij, -0.5, 0.85))
         p = np.clip(0.18 * diag_scale * wind_term * slope_term * fuel_factor * moist_factor * dryness_temp, 0.0, 0.92)
         src = np.roll(np.roll(burning, dr, 0), dc, 1)
-        # Prevent wrap-around ignition at edges
         if dr == 1:
             src[0, :] = False
         elif dr == -1:
@@ -154,233 +364,19 @@ def _toy_spread_step(g: GridState, w: Weather, rng: np.random.Generator) -> None
     g.state[burning & (g.burn_steps_left <= 0)] = CellState.BURNT
     g.state[new] = CellState.BURNING
     g.burn_steps_left[new] = 3
-    # Slowly evaporate wet lines
     g.wetness[:] = np.clip(g.wetness - 0.06, 0.0, 1.0)
 
 
-def _pick_target(
-    u: Unit,
-    scenario: str,
-    burning_cells: np.ndarray,
-    g: GridState,
-    w: Weather,
-    unit_idx: int,
-    n_units: int,
-) -> tuple[int, int]:
-    """Return target (x, y) cell for a unit based on scenario policy."""
-    if len(burning_cells) == 0:
-        return u.base if u.base is not None else (u.x, u.y)
-
-    # Distances from unit to every burning cell
-    by = burning_cells[:, 0]
-    bx = burning_cells[:, 1]
-    if scenario == "baseline_greedy":
-        d2 = (by - u.y) ** 2 + (bx - u.x) ** 2
-        idx = int(np.argmin(d2))
-        return int(bx[idx]), int(by[idx])
-
-    # Optimised: spread units downwind of the fire front to cut off high-risk spread
-    to_rad = np.radians(w.wind_to_deg)
-    wx, wy = float(np.sin(to_rad)), float(-np.cos(to_rad))
-    # Score burning cells along downwind vector + fuel/value risk
-    cy, cx = float(by.mean()), float(bx.mean())
-    proj = (bx - cx) * wx + (by - cy) * wy
-    risk_bonus = 3.0 * g.ignition_prob[by, bx]
-    spread_offset = (unit_idx - (n_units - 1) / 2.0) * 1.4
-    # Lateral perpendicular vector for flanking the fire head
-    px, py = -wy, wx
-    lateral = np.abs(((bx - cx) * px + (by - cy) * py) - spread_offset)
-    score = proj + risk_bonus - 0.35 * lateral
-    idx = int(np.argmax(score))
-    tx = int(np.clip(round(bx[idx] + 2.0 * wx), 0, g.shape[1] - 1))
-    ty = int(np.clip(round(by[idx] + 2.0 * wy), 0, g.shape[0] - 1))
-    return tx, ty
-
-
-def _move_toward(u: Unit, tx: int, ty: int, max_cells: float, g: GridState) -> float:
-    """Move unit up to `max_cells` toward (tx, ty), avoiding burning cells."""
-    dist_cells = float(np.hypot(tx - u.x, ty - u.y))
-    if dist_cells < 1e-6:
-        return 0.0
-    step = min(dist_cells, max(1.0, max_cells))
-    nx = int(np.clip(round(u.x + (tx - u.x) / dist_cells * step), 0, g.shape[1] - 1))
-    ny = int(np.clip(round(u.y + (ty - u.y) / dist_cells * step), 0, g.shape[0] - 1))
-    if g.state[ny, nx] == CellState.BURNING:
-        # Step to nearest non-burning neighbour of target
-        best = (u.x, u.y)
-        best_d = 1e9
-        for dy in (-1, 0, 1):
-            for dx in (-1, 0, 1):
-                cx = int(np.clip(nx + dx, 0, g.shape[1] - 1))
-                cy = int(np.clip(ny + dy, 0, g.shape[0] - 1))
-                if g.state[cy, cx] != CellState.BURNING:
-                    d = abs(cx - u.x) + abs(cy - u.y)
-                    if d < best_d:
-                        best_d = d
-                        best = (cx, cy)
-        nx, ny = best
-    moved_m = float(np.hypot(nx - u.x, ny - u.y) * CELL_M)
-    u.x, u.y = nx, ny
-    u.travel_m += moved_m
-    return moved_m
-
-
-def _apply_unit_action(
-    u: Unit,
-    scenario: str,
-    burning_cells: np.ndarray,
-    g: GridState,
-    w: Weather,
-    unit_idx: int,
-    n_units: int,
-) -> str:
-    ut = DEFAULT_UNIT_TYPES[u.type]
-    if scenario == "no_intervention":
-        u.action = "idle"
-        return "idle"
-
-    if u.cooldown_left > 0:
-        u.cooldown_left -= 1
-        u.action = "idle"
-        return "idle"
-
-    if u.capacity_left <= 0:
-        base = u.base or (u.x, u.y)
-        if abs(u.x - base[0]) + abs(u.y - base[1]) <= 2:
-            u.capacity_left = ut.capacity
-            u.action = "refill"
-            return "refill"
-        _move_toward(u, base[0], base[1], ut.speed_cells_per_step, g)
-        u.action = "move"
-        return "move"
-
-    if len(burning_cells) == 0:
-        u.action = "idle"
-        return "idle"
-
-    tx, ty = _pick_target(u, scenario, burning_cells, g, w, unit_idx, n_units)
-    cheb_dist = max(abs(u.x - tx), abs(u.y - ty))
-
-    if cheb_dist > ut.reach_cells:
-        _move_toward(u, tx, ty, ut.speed_cells_per_step, g)
-        u.action = "move"
-        return "move"
-
-    # Act on target neighborhood
-    reach = ut.reach_cells
-    r0, r1 = max(0, ty - reach), min(g.shape[0], ty + reach + 1)
-    c0, c1 = max(0, tx - reach), min(g.shape[1], tx + reach + 1)
-
-    if scenario == "optimised":
-        # Prefer protective firebreak/wet_line ahead of the front + direct attack on head
-        acted = False
-        if u.type in ("dozer", "ground_crew"):
-            for rr in range(r0, r1):
-                for cc in range(c0, c1):
-                    if g.state[rr, cc] == CellState.UNBURNT and g.burnable[rr, cc]:
-                        g.state[rr, cc] = CellState.SUPPRESSED
-                        acted = True
-                        if u.type == "dozer":
-                            continue
-                        break
-                if acted and u.type == "ground_crew":
-                    break
-            if acted:
-                u.capacity_left -= 1
-                u.resources_used += ut.action_cost
-                u.cooldown_left = ut.cooldown_steps
-                u.action = "firebreak"
-                return "firebreak"
-        else:
-            for rr in range(r0, r1):
-                for cc in range(c0, c1):
-                    if g.state[rr, cc] == CellState.BURNING:
-                        g.state[rr, cc] = CellState.SUPPRESSED if u.type == "air_tanker" else CellState.BURNT
-                        g.burn_steps_left[rr, cc] = 0
-                        acted = True
-                    elif g.state[rr, cc] == CellState.UNBURNT and g.burnable[rr, cc]:
-                        g.wetness[rr, cc] = 1.0
-                        acted = True
-            if acted:
-                u.capacity_left -= 1
-                u.resources_used += ut.action_cost
-                u.cooldown_left = ut.cooldown_steps
-                kind = "direct_attack" if u.type == "air_tanker" else "wet_line"
-                u.action = kind
-                return kind
-    else:
-        # baseline_greedy: direct attack or wet_line/firebreak on nearest cell
-        acted = False
-        for rr in range(r0, r1):
-            for cc in range(c0, c1):
-                if g.state[rr, cc] == CellState.BURNING:
-                    g.state[rr, cc] = CellState.BURNT
-                    g.burn_steps_left[rr, cc] = 0
-                    acted = True
-                    break
-            if acted:
-                break
-        if acted:
-            u.capacity_left -= 1
-            u.resources_used += ut.action_cost
-            u.cooldown_left = ut.cooldown_steps
-            u.action = "direct_attack"
-            return "direct_attack"
-        if g.state[ty, tx] == CellState.UNBURNT and g.burnable[ty, tx]:
-            if u.type in ("dozer", "ground_crew"):
-                g.state[ty, tx] = CellState.SUPPRESSED
-                kind = "firebreak"
-            else:
-                g.wetness[ty, tx] = 1.0
-                kind = "wet_line"
-            u.capacity_left -= 1
-            u.resources_used += ut.action_cost
-            u.cooldown_left = ut.cooldown_steps
-            u.action = kind
-            return kind
-
-    _move_toward(u, tx, ty, ut.speed_cells_per_step, g)
-    u.action = "move"
-    return "move"
-
-
-def _compute_step_risk(g: GridState, w: Weather) -> np.ndarray:
-    """Simple dynamic risk field (0..1) combining static ignition_prob and proximity to fire."""
-    base = g.ignition_prob.copy()
-    burning = g.state == CellState.BURNING
-    if not burning.any():
-        return np.clip(base * (g.state == CellState.UNBURNT), 0.0, 1.0).astype(np.float32)
-
-    yy, xx = np.mgrid[0:g.shape[0], 0:g.shape[1]].astype(np.float32)
-    by, bx = np.argwhere(burning).mean(axis=0)
-    to = np.radians(w.wind_to_deg)
-    wx, wy = float(np.sin(to)), float(-np.cos(to))
-    dx = xx - float(bx)
-    dy = yy - float(by)
-    dist = np.hypot(dx, dy) + 1e-4
-    align = (dx * wx + dy * wy) / dist
-    plume = np.exp(-0.11 * dist) * np.clip(0.55 + 0.55 * align * min(w.wind_speed_ms / 6.0, 1.6), 0.15, 1.45)
-    risk = np.clip(0.42 * base + 0.85 * plume, 0.0, 1.0)
-    risk[~g.burnable] = 0.0
-    risk[g.state == CellState.BURNT] = 0.0
-    risk[g.state == CellState.SUPPRESSED] *= 0.25
-    return risk.astype(np.float32)
-
-
-def simulate_replay(
+def _simulate_fallback(
     scenario: str = "optimised",
     seed: int = 0,
     overrides: dict[str, Any] | None = None,
     run_id: str | None = None,
 ) -> dict[str, Any]:
-    """Generate a contract-compliant replay JSON dict honoring overrides."""
-    if scenario not in SCENARIOS:
-        raise ValueError(f"Unknown scenario '{scenario}'. Expected one of {SCENARIOS}.")
-
     ov = normalize_overrides(overrides)
+    ov.pop("_raw_keys", None)
+    unit_counts = ov["unit_counts"] or dict(DEFAULT_UNIT_COUNTS)
     n_steps = ov["n_steps"]
-
-    # Deterministic base world — identical across scenarios for the same seed!
     grid = make_grid(seed=seed)
     g = ignite(grid, cells=ov["ignitions"], seed=seed, burn_steps=3)
     weather = make_weather(
@@ -394,81 +390,58 @@ def simulate_replay(
         shift_dir_deg=ov["shift_dir_deg"],
         shift_speed_ms=ov["shift_speed_ms"],
     )
-    if ov["rain_mm"] > 0:
-        weather = [w.with_overrides(rain_mm=ov["rain_mm"]) for w in weather]
-
-    # Separate RNG for fire spread so unit actions don't shift weather/initial draws
     spread_rng = np.random.default_rng(seed * 10_007 + 31)
-    units = [] if scenario == "no_intervention" else make_units(g, counts=ov["unit_counts"], seed=seed)
-
-    high_risk_mask = (grid.ignition_prob >= 0.55) & grid.burnable
+    units: list[Unit] = [] if scenario == "no_intervention" else make_units(g, counts=unit_counts, seed=seed)
     frames: list[Frame] = []
-    weather_meta: list[dict[str, Any]] = []
-    containment_step: int | None = None
-    first_extinguished = False
-
     for i, w in enumerate(weather):
-        burning_cells = np.argwhere(g.state == CellState.BURNING)
-        unit_dicts: list[dict[str, Any]] = []
-        for idx, u in enumerate(units):
-            act = _apply_unit_action(u, scenario, burning_cells, g, w, idx, len(units))
-            unit_dicts.append({"id": u.id, "type": u.type, "x": int(u.x), "y": int(u.y), "action": act})
-
-        risk = _compute_step_risk(g, w) if (i % 3 == 0 or i == 0 or i == n_steps - 1) else None
-        frames.append(Frame(t=w.t_min, state=g.state.copy(), units=unit_dicts, risk=risk))
-        weather_meta.append({
-            "t": w.t_min,
-            "wind_speed_ms": round(w.wind_speed_ms, 2),
-            "wind_dir_deg": round(w.wind_dir_deg, 1),
-            "temp_c": round(w.temp_c, 1),
-            "rh_pct": round(w.rh_pct, 1),
-            "rain_mm": round(w.rain_mm, 2),
-        })
-
+        ud = [{"id": u.id, "type": u.type, "x": int(u.x), "y": int(u.y), "action": "idle"} for u in units]
+        frames.append(Frame(t=w.t_min, state=g.state.copy(), units=ud,
+                            risk=grid.ignition_prob if (i % 6 == 0) else None))
         _toy_spread_step(g, w, spread_rng)
-        if not (g.state == CellState.BURNING).any() and not first_extinguished:
-            containment_step = i + 1
-            first_extinguished = True
-
-    burned_cells = int(np.isin(g.state, [CellState.BURNING, CellState.BURNT]).sum())
-    saved_high_risk = int((high_risk_mask & (g.state == CellState.UNBURNT)).sum())
-    total_resources = float(sum(u.resources_used for u in units))
-    total_travel_km = float(sum(u.travel_m for u in units) / 1000.0)
-    containment_time_min = float((containment_step if containment_step is not None else n_steps) * DT_MIN)
-
+    burned = float(np.isin(g.state, [CellState.BURNING, CellState.BURNT]).sum() * CELL_HA)
     if run_id is None:
-        h = _short_override_hash(ov)
-        run_id = f"sim_{scenario}_s{seed}_{h}"
-
-    metrics = {
-        "burned_area_ha": round(burned_cells * CELL_HA, 1),
-        "containment_time_min": round(containment_time_min, 1),
-        "resources_used": round(total_resources, 1),
-        "total_travel_km": round(total_travel_km, 2),
-        "cells_saved_high_risk": float(saved_high_risk),
-    }
-
+        run_id = f"sim_{scenario}_s{seed}_{_short_override_hash(ov)}"
     res = RunResult(
         run_id=run_id,
         scenario=scenario,
         seed=seed,
         frames=frames,
-        metrics=metrics,
+        metrics={
+            "burned_area_ha": round(burned, 1),
+            "containment_time_min": float(n_steps * DT_MIN),
+            "resources_used": 0.0,
+            "total_travel_km": 0.0,
+            "cells_saved_high_risk": 0.0,
+        },
         meta={
             "fake": True,
             "backend": "api_testworld_fallback",
             "wind_shift_step": ov["shift_at_step"],
-            "wind_shift_dir_deg": ov["shift_dir_deg"],
-            "wind_shift_speed_ms": ov["shift_speed_ms"],
-            "overrides": ov,
-            "weather": weather_meta,
+            "overrides": {**ov, "unit_counts": unit_counts},
+            "weather": _weather_to_meta(weather),
         },
     )
     return replay_to_json({"source": "testworld"}, grid, res)
 
 
+def simulate_replay(
+    scenario: str = "optimised",
+    seed: int = 0,
+    overrides: dict[str, Any] | None = None,
+    run_id: str | None = None,
+    raw_dir: Path = DEFAULT_RAW_DIR,
+) -> dict[str, Any]:
+    """Generate a contract-compliant replay JSON dict using the real eval runner."""
+    if scenario not in SCENARIOS:
+        raise ValueError(f"Unknown scenario '{scenario}'. Expected one of {SCENARIOS}.")
+    try:
+        return simulate_with_runner(scenario=scenario, seed=seed, overrides=overrides, run_id=run_id, raw_dir=raw_dir)
+    except ImportError:
+        return _simulate_fallback(scenario=scenario, seed=seed, overrides=overrides, run_id=run_id)
+
+
 def make_synthetic_results(n_seeds: int = 30) -> dict[str, Any]:
-    """Deterministic preview Monte Carlo + wind-shift summary until eval/ lands."""
+    """Fallback preview summary ONLY used when no real runs/<run>/summary_*.json exist."""
     rng = np.random.default_rng(2026)
 
     def _ci(values: list[float]) -> dict[str, float]:
@@ -478,71 +451,48 @@ def make_synthetic_results(n_seeds: int = 30) -> dict[str, Any]:
         half = 1.96 * std / np.sqrt(max(len(arr), 1))
         return {
             "mean": round(mean, 2),
-            "std": round(std, 2),
-            "ci95_half": round(half, 2),
-            "ci95_low": round(max(0.0, mean - half), 2),
-            "ci95_high": round(mean + half, 2),
-            "n": len(arr),
+            "lo": round(max(0.0, mean - half), 2),
+            "hi": round(mean + half, 2),
         }
 
-    # Realistic relative spread matching mission expectations (optimised < baseline < no_intervention)
-    specs = {
-        "no_intervention": {
-            "burned_area_ha": (412.0, 58.0),
-            "containment_time_min": (720.0, 0.0),
-            "resources_used": (0.0, 0.0),
-            "total_travel_km": (0.0, 0.0),
-            "cells_saved_high_risk": (145.0, 28.0),
-        },
-        "baseline_greedy": {
-            "burned_area_ha": (238.0, 42.0),
-            "containment_time_min": (560.0, 72.0),
-            "resources_used": (54.0, 9.0),
-            "total_travel_km": (36.4, 6.2),
-            "cells_saved_high_risk": (278.0, 34.0),
-        },
-        "optimised": {
-            "burned_area_ha": (149.0, 31.0),
-            "containment_time_min": (415.0, 58.0),
-            "resources_used": (43.0, 7.5),
-            "total_travel_km": (28.1, 4.9),
-            "cells_saved_high_risk": (364.0, 29.0),
-        },
-    }
-    scenarios: dict[str, dict[str, Any]] = {}
-    for sc in SCENARIOS:
-        scenarios[sc] = {}
-        for key in METRIC_KEYS:
-            mu, sd = specs[sc][key]
-            vals = np.clip(rng.normal(mu, sd, n_seeds), 0.0, None).tolist()
-            scenarios[sc][key] = _ci(vals)
+    def _pack(specs: dict[str, dict[str, tuple[float, float]]], weather: str) -> dict[str, Any]:
+        scenarios: dict[str, dict[str, Any]] = {}
+        for sc in SCENARIOS:
+            scenarios[sc] = {
+                k: _ci(np.clip(rng.normal(specs[sc][k][0], specs[sc][k][1], n_seeds), 0.0, None).tolist())
+                for k in METRIC_KEYS
+            }
+        paired = {
+            k: {
+                "mean": round(scenarios["optimised"][k]["mean"] - scenarios["baseline_greedy"][k]["mean"], 2),
+                "lo": round(scenarios["optimised"][k]["lo"] - scenarios["baseline_greedy"][k]["hi"], 2),
+                "hi": round(scenarios["optimised"][k]["hi"] - scenarios["baseline_greedy"][k]["lo"], 2),
+            }
+            for k in METRIC_KEYS
+        }
+        return {"weather": weather, "n_seeds": n_seeds, "world": "preview", "scenarios": scenarios, "paired_opt_minus_base": paired}
 
-    wind_shift = {
-        "description": "Abrupt 135° wind shift at step 36 (360 min) during active spread",
-        "shift_step": 36,
-        "shift_min": 360,
-        "baseline_greedy": {
-            "burned_area_ha": _ci(np.clip(rng.normal(318.0, 49.0, n_seeds), 0.0, None).tolist()),
-            "containment_time_min": _ci(np.clip(rng.normal(645.0, 64.0, n_seeds), 0.0, None).tolist()),
-            "resources_used": _ci(np.clip(rng.normal(63.0, 10.0, n_seeds), 0.0, None).tolist()),
-            "total_travel_km": _ci(np.clip(rng.normal(44.2, 7.1, n_seeds), 0.0, None).tolist()),
-            "cells_saved_high_risk": _ci(np.clip(rng.normal(224.0, 31.0, n_seeds), 0.0, None).tolist()),
-        },
-        "optimised": {
-            "burned_area_ha": _ci(np.clip(rng.normal(182.0, 35.0, n_seeds), 0.0, None).tolist()),
-            "containment_time_min": _ci(np.clip(rng.normal(470.0, 56.0, n_seeds), 0.0, None).tolist()),
-            "resources_used": _ci(np.clip(rng.normal(48.0, 8.0, n_seeds), 0.0, None).tolist()),
-            "total_travel_km": _ci(np.clip(rng.normal(32.8, 5.4, n_seeds), 0.0, None).tolist()),
-            "cells_saved_high_risk": _ci(np.clip(rng.normal(338.0, 27.0, n_seeds), 0.0, None).tolist()),
-        },
-    }
+    steady = _pack({
+        "no_intervention": {"burned_area_ha": (412, 58), "containment_time_min": (720, 0), "resources_used": (0, 0), "total_travel_km": (0, 0), "cells_saved_high_risk": (145, 28)},
+        "baseline_greedy": {"burned_area_ha": (238, 42), "containment_time_min": (560, 72), "resources_used": (54, 9), "total_travel_km": (36.4, 6.2), "cells_saved_high_risk": (278, 34)},
+        "optimised": {"burned_area_ha": (149, 31), "containment_time_min": (415, 58), "resources_used": (43, 7.5), "total_travel_km": (28.1, 4.9), "cells_saved_high_risk": (364, 29)},
+    }, "steady")
+    wind_shift = _pack({
+        "no_intervention": {"burned_area_ha": (478, 62), "containment_time_min": (720, 0), "resources_used": (0, 0), "total_travel_km": (0, 0), "cells_saved_high_risk": (122, 26)},
+        "baseline_greedy": {"burned_area_ha": (318, 49), "containment_time_min": (645, 64), "resources_used": (63, 10), "total_travel_km": (44.2, 7.1), "cells_saved_high_risk": (224, 31)},
+        "optimised": {"burned_area_ha": (182, 35), "containment_time_min": (470, 56), "resources_used": (48, 8), "total_travel_km": (32.8, 5.4), "cells_saved_high_risk": (338, 27)},
+    }, "wind_shift")
 
     return {
         "fake": True,
+        "run": "preview",
+        "available_runs": [],
         "source": "api_preview_fallback",
-        "note": "Preview Monte Carlo summary (replace by generating runs/eval_summary.json from fireline.eval).",
+        "note": "No runs/<run>/summary_steady.json found yet. Run `python -m fireline.pipeline` to produce real results.",
         "n_seeds": n_seeds,
         "metric_keys": list(METRIC_KEYS),
-        "scenarios": scenarios,
+        "steady": steady,
         "wind_shift": wind_shift,
+        "scenarios": steady["scenarios"],
+        "paired_opt_minus_base": steady["paired_opt_minus_base"],
     }

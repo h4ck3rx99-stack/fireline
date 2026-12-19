@@ -30,6 +30,18 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  getResults: () => requestJson("/results"),
+  getResults: (run = "real") => requestJson(`/results?run=${encodeURIComponent(run)}`),
   getCleaningReport: () => requestJson("/cleaning-report"),
+  getAdaptionQuality: () => requestJson("/adaption/quality"),
+  setCopilotContext: (runId, frameIdx) =>
+    requestJson("/copilot/context", {
+      method: "POST",
+      body: JSON.stringify({ run_id: runId, frame_idx: frameIdx }),
+    }),
+  getSitrep: () => requestJson("/copilot/sitrep"),
+  askCopilot: (question) =>
+    requestJson("/copilot/ask", {
+      method: "POST",
+      body: JSON.stringify({ question }),
+    }),
 };

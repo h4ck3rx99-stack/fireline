@@ -1,5 +1,6 @@
 /**
  * Crisp inline SVG charts (zero external libraries, projector-readable).
+ * Handles real `runner.py` summary CI format `{mean, lo, hi}` as well as `{ci95_low, ci95_high}`.
  */
 
 const BAR_COLORS = {
@@ -9,28 +10,36 @@ const BAR_COLORS = {
 };
 
 const WIND_BAR_COLORS = {
+  no_intervention: "#435266",
   baseline_greedy: "#7e91a8",
   optimised: "#f97316",
 };
 
+function normCi(item) {
+  const mean = Number(item?.mean ?? 0);
+  const lo = Number(item?.lo ?? item?.ci95_low ?? mean);
+  const hi = Number(item?.hi ?? item?.ci95_high ?? mean);
+  const half = item?.ci95_half !== undefined ? Number(item.ci95_half) : Math.max(0, (hi - lo) / 2);
+  return { mean, lo: Math.max(0, lo), hi: Math.max(mean, hi), half };
+}
+
 export function renderGroupedBarChartSvg({ title, unit, items, colors = BAR_COLORS }) {
-  // items: [{ key, label, mean, ci95_low, ci95_high, ci95_half }]
   const W = 520;
-  const H = 260;
-  const pad = { top: 28, right: 20, bottom: 52, left: 60 };
+  const H = 264;
+  const pad = { top: 28, right: 20, bottom: 54, left: 62 };
   const plotW = W - pad.left - pad.right;
   const plotH = H - pad.top - pad.bottom;
 
+  const normed = items.map((it) => ({ ...it, ...normCi(it) }));
   let maxVal = 0;
-  for (const it of items) {
-    const top = Math.max(Number(it.ci95_high ?? it.mean ?? 0), Number(it.mean ?? 0));
+  for (const it of normed) {
+    const top = Math.max(it.hi, it.mean);
     if (top > maxVal) maxVal = top;
   }
   maxVal = maxVal <= 0 ? 10 : maxVal * 1.18;
 
   const yPos = (v) => pad.top + plotH - (Math.max(0, v) / maxVal) * plotH;
 
-  // 4 clean horizontal gridlines
   const ticks = 4;
   let gridSvg = "";
   for (let i = 0; i <= ticks; i++) {
@@ -43,18 +52,18 @@ export function renderGroupedBarChartSvg({ title, unit, items, colors = BAR_COLO
     `;
   }
 
-  const slotW = plotW / Math.max(items.length, 1);
+  const slotW = plotW / Math.max(normed.length, 1);
   const barW = Math.min(82, slotW * 0.56);
 
   let barsSvg = "";
-  items.forEach((it, idx) => {
+  normed.forEach((it, idx) => {
     const cx = pad.left + slotW * idx + slotW / 2;
     const bx = cx - barW / 2;
     const by = yPos(it.mean);
     const bh = Math.max(1, pad.top + plotH - by);
     const fill = colors[it.key] || "#6e8096";
-    const errLowY = yPos(it.ci95_low ?? it.mean);
-    const errHighY = yPos(it.ci95_high ?? it.mean);
+    const errLowY = yPos(it.lo);
+    const errHighY = yPos(it.hi);
     const meanText = it.mean >= 100 ? Math.round(it.mean) : it.mean >= 10 ? it.mean.toFixed(1) : it.mean.toFixed(2);
     const hasErr = Math.abs(errLowY - errHighY) > 1.5;
 
@@ -67,7 +76,7 @@ export function renderGroupedBarChartSvg({ title, unit, items, colors = BAR_COLO
       ` : ""}
       <text x="${cx.toFixed(1)}" y="${(Math.min(by, errHighY) - 8).toFixed(1)}" text-anchor="middle" fill="#e8eef5" font-size="12" font-weight="600" font-family="Cascadia Mono, Consolas, monospace">${meanText}</text>
       <text x="${cx.toFixed(1)}" y="${(pad.top + plotH + 20).toFixed(1)}" text-anchor="middle" fill="#b4c4d6" font-size="12">${it.label}</text>
-      ${it.ci95_half ? `<text x="${cx.toFixed(1)}" y="${(pad.top + plotH + 36).toFixed(1)}" text-anchor="middle" fill="#6c7f95" font-size="10" font-family="Cascadia Mono, Consolas, monospace">±${Number(it.ci95_half).toFixed(1)} ${unit}</text>` : ""}
+      ${it.half > 0 ? `<text x="${cx.toFixed(1)}" y="${(pad.top + plotH + 37).toFixed(1)}" text-anchor="middle" fill="#6c7f95" font-size="10" font-family="Cascadia Mono, Consolas, monospace">[${it.lo.toFixed(1)}, ${it.hi.toFixed(1)}]</text>` : ""}
     `;
   });
 
@@ -76,35 +85,41 @@ export function renderGroupedBarChartSvg({ title, unit, items, colors = BAR_COLO
       ${gridSvg}
       <line x1="${pad.left}" y1="${pad.top + plotH}" x2="${W - pad.right}" y2="${pad.top + plotH}" stroke="#334458" stroke-width="1.2"/>
       ${barsSvg}
-      <text x="${W - pad.right}" y="16" text-anchor="end" fill="#6c7f95" font-size="11" font-family="Cascadia Mono, Consolas, monospace">mean ± 95% CI (${unit})</text>
+      <text x="${W - pad.right}" y="16" text-anchor="end" fill="#6c7f95" font-size="11" font-family="Cascadia Mono, Consolas, monospace">mean [95% CI] (${unit})</text>
     </svg>
   `;
 }
 
 export function renderWindShiftComparisonSvg(windShift) {
+  const scData = windShift?.scenarios || windShift || {};
+  const scOrder = ["no_intervention", "baseline_greedy", "optimised"].filter((s) => scData[s]);
+  if (scOrder.length === 0) return "";
+
   const keys = [
-    { key: "burned_area_ha", label: "Burned Area (ha)", lowerBetter: true },
-    { key: "containment_time_min", label: "Containment (min)", lowerBetter: true },
-    { key: "cells_saved_high_risk", label: "High-Risk Saved", lowerBetter: false },
+    { key: "burned_area_ha", label: "Burned Area", unit: "ha" },
+    { key: "containment_time_min", label: "Containment", unit: "min" },
+    { key: "cells_saved_high_risk", label: "High-Risk Saved", unit: "cells" },
   ];
 
   const blocks = keys.map((meta) => {
-    const b = windShift.baseline_greedy?.[meta.key];
-    const o = windShift.optimised?.[meta.key];
-    if (!b || !o) return "";
+    const items = scOrder
+      .filter((sc) => scData[sc]?.[meta.key])
+      .map((sc) => ({
+        key: sc,
+        label: sc === "no_intervention" ? "No Interv." : sc === "baseline_greedy" ? "Baseline" : "Optimised",
+        ...scData[sc][meta.key],
+      }));
+    if (items.length === 0) return "";
     return `
       <div class="panel chart-panel">
         <div class="panel-header">
           <h3 class="panel-title">${meta.label} — Wind Shift</h3>
-          <span class="badge badge-fire">Shift @ Step ${windShift.shift_step ?? 36}</span>
+          <span class="badge badge-fire">n = ${windShift.n_seeds ?? 30}</span>
         </div>
         ${renderGroupedBarChartSvg({
           title: `${meta.label} under wind shift`,
-          unit: meta.key === "burned_area_ha" ? "ha" : meta.key === "containment_time_min" ? "min" : "cells",
-          items: [
-            { key: "baseline_greedy", label: "Baseline (Greedy)", ...b },
-            { key: "optimised", label: "Optimised", ...o },
-          ],
+          unit: meta.unit,
+          items,
           colors: WIND_BAR_COLORS,
         })}
       </div>

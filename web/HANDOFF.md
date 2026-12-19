@@ -3,32 +3,30 @@
 ## What works
 Offline-only operations console built with zero external runtime or build dependencies (pure ES modules bundled to `web/dist/` by `node scripts/build.mjs`, Canvas 2D for the 64×64 grid, inline SVG for all charts & wind compass). No CDN links, no web fonts, no map tiles.
 
-All 5 required screens are implemented:
+All 5 screens + Copilot side panel are implemented and wired to the real backend:
 1. **Live Replay** (`web/src/screens/liveReplay.js`, `web/src/gridRenderer.js`):
    - 64×64 Canvas 2D with Horn's hillshade from `grid_static.elevation_m`, water/non-burnable shading, subtle fuel tint toggle, optional gridlines.
-   - Fire states colored with one ember-orange accent (`#f97316`) for active burning, dark ash for burnt, cool steel-teal (`#4ea8c4`) for firebreak/suppressed.
-   - Risk heatmap toggle (uses latest frame `risk` or `grid_static.ignition_prob`).
-   - Distinct unit silhouettes (`ground_crew`, `engine`, `dozer`, `air_tanker`), movement trails across frames, and action rings (`wet_line`, `firebreak`, `direct_attack`, `refill`).
-   - Timeline scrubber (with in-place DOM sync so dragging/playback never loses focus), wind-shift tick marker, play/pause/step/reset, speed (`0.5×–8×`), keyboard shortcuts (`Space`, `←`, `→`).
-   - Live wind compass HUD (with active shift highlight), telemetry KPIs, burned-area trajectory sparkline, unit roster, and cell hover inspector.
-   - `Add Ignition` mode lets users click a grid cell to jump straight into Controls with that coordinate pre-added.
+   - Single ember-orange accent (`#f97316`) for active fire, dark ash for burnt, cool steel-teal (`#4ea8c4`) for firebreak/suppressed.
+   - Risk heatmap toggle, distinct unit icons with movement trails & action rings, in-place timeline scrubber/playback (no drag focus loss), wind compass HUD with active shift highlight, sparkline, unit roster, cell inspector, click-to-ignite.
+   - Prefers `real__optimised` / `real` runs ahead of `testworld`.
 2. **Side-by-Side** (`web/src/screens/sideBySide.js`):
-   - `baseline_greedy` vs `optimised` from identical seed, synced playback scrubber/controls, in-place frame sync.
-   - Metric cards under each panel: burned area (ha), containment time (min), resources used, total travel (km), with percentage deltas on the optimised side.
+   - Synced playback comparing `baseline_greedy` vs `optimised` from identical seed with metric cards and percentage deltas.
+   - Prefers `real__baseline_greedy` + `real__optimised` when available.
 3. **Results** (`web/src/screens/results.js`, `web/src/charts.js`):
-   - Pure SVG Monte Carlo grouped bar charts with `mean ± 95% CI` error bars across `no_intervention`, `baseline_greedy`, and `optimised`.
-   - Summary table and dedicated Wind-Shift Adaptability comparison charts (`baseline_greedy` vs `optimised`).
-   - Shows a clear fallback badge while displaying API preview data until `runs/eval_summary.json` exists.
+   - Fetches `GET /results?run=real` reading `runs/<run>/summary_steady.json` and `runs/<run>/summary_wind_shift.json` (`mean [lo, hi]` 95% CI error bars + `paired_opt_minus_base` tables).
+   - Eval run selector (`available_runs`) and quick buttons to open saved `replay_<scenario>[_wind_shift].json` files directly in Live Replay.
+   - Shows `Real Eval Output` badge with zero fallback banner once real files exist.
 4. **Controls** (`web/src/screens/controls.js`):
-   - Scenario selector, seed, wind speed/direction, temperature, RH, horizon steps, mid-run wind shift toggle/step/direction/speed.
-   - Click-on-grid ignition placement and removal chips.
-   - Unit fleet steppers (`ground_crew`, `engine`, `dozer`, `air_tanker`).
-   - `Rerun Simulation` (`POST /simulate`) jumps to Live Replay with the new run; `Rerun Matched Pair` (`POST /simulate/pair`) opens Side-by-Side.
-5. **Data Quality** (`web/src/screens/dataQuality.js`):
-   - Fetches and renders `runs/cleaning_report.json` via `GET /cleaning-report` (scalar KPI cards + structured nested tables + Raw JSON toggle).
-   - Graceful pending state when the file hasn't been generated yet, plus a local JSON file picker for inspecting reports manually.
-
-Design: dark, calm operations-console palette (`#0b1016` / `#121922`), single ember-orange accent reserved for fire, tabular monospace numbers, and projector-readable type scale.
+   - Wind speed/direction, temperature, RH, horizon steps, mid-run wind shift toggle/step/direction/speed, click-on-grid extra ignition points, unit fleet steppers.
+   - Calls `POST /simulate` (real `fireline.eval.runner`) and `POST /simulate/pair`.
+5. **Data Quality & Adaptive Data** (`web/src/screens/dataQuality.js`):
+   - Renders **Adaptive Data Quality** scores from `GET /adaption/quality` (`status`, `score_before -> score_after`, `grade_before -> grade_after`, `improvement_percent`, `row_count`, `source`, credits).
+   - Renders `runs/cleaning_report.json` from `GET /cleaning-report` (KPI cards + nested tables + Raw JSON toggle + local JSON upload).
+6. **Copilot Side Panel** (`web/src/screens/copilotPanel.js`):
+   - Toggle button (`Copilot`) in the top bar opens a calm dark slide-in drawer.
+   - Syncs active `(run_id, frame_idx)` via `POST /copilot/context`.
+   - `Refresh SITREP` calls `GET /copilot/sitrep`; Q&A / what-if form calls `POST /copilot/ask` (with quick prompt chips and grounded `scenario_metrics` vs `current_metrics` comparison table).
+   - Works fully offline via `AdaptionGateway` cache/fallback.
 
 ## How to build & run
 ```bash
@@ -37,19 +35,17 @@ cd web
 npm run build
 cd ..
 
-# 2. Serve API + built UI on http://127.0.0.1:8000
+# 2. Run API + Copilot + Adaption + built UI on http://127.0.0.1:8000
 python -m fireline.api --serve --host 127.0.0.1 --port 8000
 ```
-`web/scripts/build.mjs` also enforces offline purity by failing the build if any CDN, Google Fonts, or external map-tile URL appears in source files.
 
-## Test results
-- `cd web && npm run build`: `fireline-web offline build ok -> web/dist/ (app.js 87.6 KB, app.css 15.1 KB, index.html 0.6 KB)`.
-- `node --check web/dist/assets/app.js`: passed (exit 0).
-- External URL audit across `web/dist/assets/app.js`, `app.css`, and `index.html`: `false` for all three.
-- `python -m pytest -q`: `18 passed in 2.68s` (includes FastAPI static UI serving test).
+## Verification
+- `cd web && npm run build`: `fireline-web offline build ok -> web/dist/ (app.js 102.0 KB, app.css 16.7 KB, index.html 0.6 KB)`.
+- `node --check web/dist/assets/app.js`: passed.
+- Offline URL audit across `app.js`, `app.css`, `index.html`: zero external URLs.
+- `python -m pytest fireline/api/test_api.py -q`: `9 passed in 7.30s`.
 
 ## Known gaps
-- Visual rendering has been verified via syntax check, offline URL audit, and FastAPI static-serving tests; a manual browser pass at projector resolution is recommended after starting `python -m fireline.api --serve`.
-- `web/dist/` is gitignored per `.gitignore`, so run `npm run build` inside `web/` on fresh clones before serving.
-- `web/src/main.js` uses same-origin relative API paths (`/health`, `/runs`, `/simulate`, etc.), so serve the built UI via FastAPI (`python -m fireline.api --serve`).
-- Adaption AI copilot chat panel is not included here (owned by the adaption agent / separate layer).
+- `web/dist/` is gitignored; run `npm run build` inside `web/` on fresh clones.
+- Manual browser verification at projector resolution is recommended after starting `python -m fireline.api --serve`.
+- `runs/real/` is generated by `python -m fireline.pipeline`; until run, Results uses preview fallback.
