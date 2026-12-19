@@ -1,11 +1,4 @@
-"""One-command training: `python -m fireline.model.train`.
-
-Re-runs unchanged on the new dataset: the loader prefers real processed data and
-falls back to fireline.testworld, so no code edits are needed at midnight.
-Reports the detection-centre (default) and 3x3 label variants side by side, each
-with a four-feature logistic-regression baseline, using the same spatial 8x8 km
-block CV.
-"""
+"""One-command year-aware ignition and temporal-danger training."""
 from __future__ import annotations
 
 import argparse
@@ -13,106 +6,95 @@ from pathlib import Path
 from typing import Any
 
 from fireline.model.bundle import ARTIFACT_DIR, ModelBundle, save_bundle
-from fireline.model.ignition import train_baseline, train_ignition
-from fireline.model.loader import DAILY_TARGET, load_daily, load_training_features
+from fireline.model.ignition import IgnitionBundle
+from fireline.model.loader import DAILY_TARGET, load_daily
 from fireline.model.report import REPORT_DIR, write_report
 from fireline.model.temporal import DAILY_FEATURES, train_temporal
-
-
-def _sample(df, max_cells: int | None, seed: int):
-    if max_cells is not None and len(df) > max_cells:
-        return df.sample(n=max_cells, random_state=seed).reset_index(drop=True)
-    return df
-
-
-def _row(model: str, m: dict[str, Any], *, positives: int | None = None,
-         negatives: int | None = None) -> dict[str, Any]:
-    out = {"model": model,
-           "roc_auc": m.get("roc_auc"), "pr_auc": m.get("pr_auc"), "brier": m.get("brier"),
-           "prevalence": m.get("prevalence"), "oof_cells": m.get("oof_cells")}
-    if positives is not None:
-        out.update(positives=positives, negatives=negatives)
-    return out
+from fireline.model.yearly import (
+    as_bundle_model, choose_served_model, evaluate_feature_sets, fit_candidate_full,
+    load_yearly_month_samples,
+)
 
 
 def train(*, seed: int = 0, out_dir: Path = ARTIFACT_DIR,
           report_dir: Path = REPORT_DIR, max_cells: int | None = None,
-          label_mode: str = "cell", compare_labels: bool = True) -> dict[str, Any]:
-    """Train both label variants + baselines + temporal model; persist the default one."""
-    modes = ["cell", "3x3"] if compare_labels else [label_mode]
-    if label_mode not in modes:
-        modes = [label_mode] + modes
-    rows: list[dict[str, Any]] = []
-    primary = None
-    primary_fb = None
-    primary_ign = None
-    for mode in modes:
-        fb = load_training_features(seed, mode)
-        df = _sample(fb.df, max_cells, seed)
-        ign = train_ignition(df, seed=seed, block=fb.block_size)
-        base = train_baseline(df, seed=seed, block=fb.block_size)
-        rows.append(_row(f"lightgbm[{mode}]", ign.metrics,
-                         positives=ign.neg_ratio_log.get("positives", 0),
-                         negatives=ign.neg_ratio_log.get("negatives", 0)))
-        rows.append(_row(f"logreg[fuel+slope+elevation+dist_to_water;{mode}]", base,
-                         positives=int(base["positives"]), negatives=int(base["negatives"])))
-        if mode == label_mode:
-            primary, primary_fb, primary_ign = ign, fb, ign
+          n_splits: int = 4) -> dict[str, Any]:
+    """Compare old/new features under year-aware monthly labels and persist the winner."""
+    fb, yearly = load_yearly_month_samples(seed=seed, max_rows=max_cells)
+    comparison = evaluate_feature_sets(yearly, seed=seed, n_splits=n_splits)
+    selected = fit_candidate_full(yearly, choose_served_model(comparison), seed=seed)
+    served: IgnitionBundle = as_bundle_model(selected, yearly)
+    rows: list[dict[str, Any]] = [
+        {"feature_set": "previous_pooled_reference", "estimator": "lightgbm",
+         "model": "legacy_pooled_lightgbm", "roc_auc": 0.6366, "pr_auc": 0.01176,
+         "brier": 0.007335, "prevalence": 0.007403, "oof_rows": 978524},
+        {"feature_set": "previous_pooled_reference", "estimator": "logistic",
+         "model": "legacy_pooled_logistic_4_features", "roc_auc": 0.6412,
+         "pr_auc": 0.01156, "brier": 0.007340, "prevalence": 0.007403,
+         "oof_rows": 978524},
+    ]
+    for key, fit in comparison.items():
+        rows.append({"feature_set": "old" if key.startswith("old_") else "new",
+                     "estimator": fit.model_type, "model": key, **fit.metrics})
 
-    assert primary is not None and primary_fb is not None and primary_ign is not None
     daily = load_daily(seed)
     tmp = train_temporal(daily, seed=seed)
-    rows.append(_row("temporal_danger",
-                     {**tmp.metrics, "prevalence": tmp.metrics.get("fire_day_rate")},
-                     positives=int(daily[DAILY_TARGET].sum()),
-                     negatives=int(len(daily) - daily[DAILY_TARGET].sum())))
+    rows.append({"feature_set": "temporal", "estimator": "lightgbm", "model": "temporal_danger",
+                 "roc_auc": tmp.metrics.get("roc_auc"), "pr_auc": tmp.metrics.get("pr_auc"),
+                 "brier": tmp.metrics.get("brier"), "prevalence": tmp.metrics.get("fire_day_rate"),
+                 "oof_rows": tmp.metrics.get("oof_days")})
 
+    pooled_reference = {
+        "lightgbm": {"roc_auc": 0.6366, "pr_auc": 0.01176,
+                     "brier": 0.007335, "prevalence": 0.007403},
+        "logistic_4_features": {"roc_auc": 0.6412, "pr_auc": 0.01156,
+                                "brier": 0.007340, "prevalence": 0.007403},
+    }
+    serve_rule = "Serve LightGBM only if new-feature ROC-AUC and PR-AUC both exceed logistic"
     bundle = ModelBundle(
-        ignition=primary, temporal=tmp,
-        meta=dict(seed=seed, source=primary_fb.source, note=primary_fb.note,
-                  rows=len(_sample(primary_fb.df, max_cells, seed)),
-                  daily_rows=len(daily), block_size=primary_fb.block_size,
-                  label_mode=label_mode,
-                  variants=[r["model"] for r in rows]),
+        ignition=served, temporal=tmp,
+        meta=dict(seed=seed, source=fb.source, note=yearly.note,
+                  rows=len(yearly.rows), block_size=yearly.block_size,
+                  daily_rows=len(daily), label_years=yearly.label_years,
+                  label_unit="cell-month", serve_model=selected.model_type,
+                  serve_feature_set="new", serve_rule=serve_rule,
+                  current_pooled_reference=pooled_reference),
     )
     path = save_bundle(bundle, out_dir)
 
-    ign_report = {**primary.metrics,
-                  "positives": primary.neg_ratio_log.get("positives", 0),
-                  "negatives": primary.neg_ratio_log.get("negatives", 0),
-                  "neg_per_pos_trained": primary.neg_per_pos or 0.0}
+    ign_report = {**selected.metrics, "serve_model": selected.model_type,
+                  "serve_rule": serve_rule, "current_pooled_reference": pooled_reference}
     tmp_report = {**tmp.metrics, "fire_days": int(daily[DAILY_TARGET].sum()),
                   "mean_daily_danger": tmp.mean_daily_danger}
     paths = write_report(
-        ign_report, tmp_report, primary.importance, primary.feature_cols,
+        ign_report, tmp_report, selected.importance, selected.feature_cols,
         tmp.importance, DAILY_FEATURES,
         {**bundle.meta, "artifact": str(path)}, out_dir=report_dir,
-        calibration_curve=primary.calibration_curve, rows=rows,
+        calibration_curve=selected.calibration_curve or [], rows=rows,
     )
-    return {"ignition": primary.metrics, "temporal": tmp.metrics, "rows": rows,
+    return {"ignition": selected.metrics, "temporal": tmp.metrics, "rows": rows,
             "artifact": str(path), "report": str(paths["summary_md"]),
-            "source": primary_fb.source, "neg_ratio_log": primary.neg_ratio_log,
-            "temporal_folds": tmp.folds, "label_mode": label_mode,
+            "source": fb.source, "comparison": comparison,
+            "serve_model": selected.model_type, "serve_feature_set": "new",
+            "label_years": yearly.label_years, "temporal_folds": tmp.folds,
             "mean_daily_danger": tmp.mean_daily_danger}
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Train FIRELINE ignition + temporal models")
+    ap = argparse.ArgumentParser(description="Train FIRELINE year-aware ignition + temporal models")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", type=Path, default=ARTIFACT_DIR)
     ap.add_argument("--report", type=Path, default=REPORT_DIR)
     ap.add_argument("--max-cells", type=int, default=None,
-                    help="cap training cells (smoke tests / speed)")
-    ap.add_argument("--label-mode", choices=["cell", "3x3", "375m"], default="cell")
-    ap.add_argument("--single-label", action="store_true", help="skip the variant comparison")
+                    help="cap sampled cell-month rows (smoke tests / speed)")
+    ap.add_argument("--folds", type=int, default=4, help="spatial block CV folds")
     a = ap.parse_args()
-    m = train(seed=a.seed, out_dir=a.out, report_dir=a.report, max_cells=a.max_cells,
-              label_mode=a.label_mode, compare_labels=not a.single_label)
-    print(f"train ok [{m['source']}]: label={m['label_mode']}, artifact={m['artifact']}")
-    for r in m["rows"]:
-        print(f"  {r['model']:34s} AUC={r['roc_auc']:.3f} PR={r['pr_auc']:.3f} "
-              f"Brier={r['brier']:.3f} preval={r['prevalence']:.3f} "
-              f"pos={r.get('positives', '-')}")
+    m = train(seed=a.seed, out_dir=a.out, report_dir=a.report,
+              max_cells=a.max_cells, n_splits=a.folds)
+    print(f"train ok [{m['source']}]: served={m['serve_model']} on new features, artifact={m['artifact']}")
+    for row in m["rows"]:
+        print(f"  {row['model']:24s} AUC={row['roc_auc']:.3f} PR={row['pr_auc']:.3f} "
+              f"Brier={row['brier']:.3f} preval={row['prevalence']:.6f}")
 
 
 if __name__ == "__main__":

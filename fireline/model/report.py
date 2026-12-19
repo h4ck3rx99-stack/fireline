@@ -131,6 +131,10 @@ def write_report(
     paths["temp_importance_svg"].write_text(_svg_bars(tg, "Temporal model - gain importance (SHAP-style ranking)"))
 
     lines = ["# FIRELINE model report", "", f"Source: {meta.get('source', 'unknown')}", "",
+             "## Ignition serving decision", "",
+             f"Served estimator: {meta.get('serve_model', 'unspecified')} on {meta.get('serve_feature_set', 'unspecified')} features.",
+             f"Rule: {meta.get('serve_rule', 'not supplied')}",
+             f"Previous pooled reference: {meta.get('current_pooled_reference', {})}", "",
              "## Validation metrics", "", _md_table(table), "",
              "## Top ignition features (gain)", "", _md_table(ig.head(10)), "",
              "## Top temporal features (gain)", "", _md_table(tg.head(10)), ""]

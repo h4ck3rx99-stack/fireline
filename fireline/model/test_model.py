@@ -178,7 +178,9 @@ def test_bundle_roundtrip_and_predict(tmp_path: Path) -> None:
     m = train(seed=0, out_dir=art, report_dir=rep, max_cells=5000)
     assert Path(m["artifact"]).exists()
     b = load_bundle(art)
-    assert b is not None and b.ignition.metrics["oof_cells"] > 0
+    assert b is not None and b.ignition.metrics["oof_rows"] > 0
+    assert b.ignition.model_type in {"lightgbm", "logistic"}
+    assert b.ignition.calibrator is not None
 
     clear_model_cache()
     assert load_model(art) is not None
@@ -192,6 +194,15 @@ def test_bundle_roundtrip_and_predict(tmp_path: Path) -> None:
         assert np.isfinite(a).all() and a.min() >= 0 and a.max() <= 1
     assert len(risk.top_zones) <= 5
     grid.validate()
+
+    if Path("data/processed/grid.npz").exists():
+        from fireline.model.apply import load_real_grid, load_real_weather_series
+
+        real_grid = load_real_grid()
+        real_weather = load_real_weather_series("2026-04-16T08:00:00Z", 6)
+        real_risk = predict(real_grid, real_weather, seed=0, model_path=art, n_seeds=2)
+        assert real_risk.ignition_prob.shape == real_grid.shape
+        assert np.isfinite(real_risk.ignition_prob).all()
 
 
 def test_predict_without_artifact(tmp_path: Path) -> None:
@@ -265,7 +276,7 @@ def test_apply_to_real_grid_and_spread_check(tmp_path: Path) -> None:
     assert len(weather) == 6 and weather[0].timestamp_utc is not None
     s = apply_to_real_grid(n_seeds=2, n_steps=6, out_path=tmp_path / "real_predict.json")
     assert s["grid"] == [64, 64] and s["weather_steps"] == 6
-    assert 0.01 < s["ignition_prob"]["mean"] < 0.6  # no saturation on a fire-season day
+    assert 0.0 < s["ignition_prob"]["mean"] < 0.6  # monthly label has a lower natural prior
     assert s["burn_prob_6h"]["mean"] >= 0
     clusters = find_multiday_clusters(load_fires(0)[0])
     assert isinstance(clusters, list)
