@@ -1,0 +1,23 @@
+{
+  "terrain": {
+    "file": "grid_terrain_landcover.csv",
+    "columns": {"row": "row", "col": "col", "lat": "lat", "lon": "lon", "elevation_m": "elevation_m", "landcover_class": "landcover_class", "fractions_prefix": "frac_wc"},
+    "units": {"row": "cell_index", "col": "cell_index", "lat": "degree_north", "lon": "degree_east", "elevation_m": "m", "landcover_class": "ESA_WorldCover_code", "fractions_prefix": "fraction_0_1"},
+    "transforms": {"row": "round_to_integer", "col": "round_to_integer", "lat": "identity", "lon": "identity", "elevation_m": "clip_-500_9000", "landcover_class": "round_to_integer", "fractions_prefix": "clip_0_1"}
+  },
+  "weather": {
+    "file": "weather_hourly_ooty.csv",
+    "columns": {"time": "time", "temp_c": "temperature_2m", "rh_pct": "relative_humidity_2m", "rain_mm_hour": "precipitation", "wind_kmh": "wind_speed_10m", "wind_dir_deg": "wind_direction_10m", "gust_kmh": "wind_gusts_10m", "soil_moisture": "soil_moisture_0_to_7cm", "vpd_kpa": "vapour_pressure_deficit"},
+    "units": {"temp_c": "degC", "rh_pct": "%", "rain_mm_hour": "mm/hour", "wind_kmh": "km/h", "wind_dir_deg": "degrees_from_north_from", "gust_kmh": "km/h", "soil_moisture": "0-1", "vpd_kpa": "kPa"},
+    "transforms": {"wind_kmh": "divide_by_3.6", "gust_kmh": "divide_by_3.6", "rh_pct": "clip_0_100", "wind_dir_deg": "wrap_360", "soil_moisture": "clip_0_1", "rain_mm_hour": "nonnegative_then_scale_to_step"}
+  },
+  "firms": {
+    "columns": {"lat": "latitude", "lon": "longitude", "acq_date": "acq_date", "acq_time": "acq_time", "satellite": "satellite", "confidence": "confidence", "frp": "frp", "type": "type", "version": "version"},
+    "units": {"lat": "degree_north", "lon": "degree_east", "acq_date": "UTC_date", "acq_time": "UTC_HHmm", "satellite": "identifier", "confidence": "VIIRS_l_n_h_or_fraction", "frp": "MW", "type": "FIRMS_type_code", "version": "identifier"},
+    "transforms": {"lat": "identity", "lon": "identity", "acq_date": "combine_with_acq_time_as_UTC", "acq_time": "zero_pad_to_4_digits", "satellite": "trim", "confidence": "map_l_0.3_n_0.6_h_0.9", "frp": "nonnegative", "type": "default_missing_to_0_then_keep_0", "version": "preserve_for_source_dedup"},
+    "confidence_values": {"l": 0.3, "n": 0.6, "h": 0.9}
+  },
+  "worldcover_classes": [10, 20, 30, 40, 50, 60, 70, 80, 90, 95, 100],
+  "fuel_mapping": {"10": 3, "20": 2, "30": 1, "40": 4, "50": 0, "60": 0, "70": 0, "80": 0, "90": 5, "95": 0, "100": 0},
+  "fuel_density": {"0": 0.0, "1": 1.0, "2": 0.9, "3": 0.8, "4": 0.4, "5": 0.2}
+}
