@@ -125,3 +125,6 @@ select{cursor:pointer;max-width:200px}
 .map-wrap.realev .ov.bl{left:auto;right:8px;bottom:64px}
 .map-tools{flex-wrap:nowrap;min-width:0} .map-tools>*{white-space:nowrap}
 #map-sub{overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1}
+.stamp{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.src-badge{font:12px var(--font);color:var(--tx2);border:1px solid var(--bd);border-radius:8px;padding:0 8px;white-space:nowrap}
+.msg .src-badge{display:inline-block;margin-top:4px}
