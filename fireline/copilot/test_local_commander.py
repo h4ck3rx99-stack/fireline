@@ -75,7 +75,7 @@ def test_loader_selects_cuda_or_cpu_and_loads_optional_lora(
 
 
 def test_loader_uses_small_default_model():
-    assert DEFAULT_BASE_MODEL == "Qwen/Qwen3.5-0.8B"
+    assert DEFAULT_BASE_MODEL == "Qwen/Qwen3.5-2B"
     assert LocalCommander().base_model == DEFAULT_BASE_MODEL
 
 

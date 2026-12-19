@@ -102,3 +102,5 @@
 [ADAPTION] estimate adaptive-data-real-1632-round2: unavailable (ConflictError)
 [ADAPTION] estimate autoscientist-gemma3-4b-training-round2: unavailable (UnprocessableEntityError)
 [ADAPTION] upload-only real-optimiser-1632-r2: 9a2d09fe-561c-4d6a-af84-6a8beab0baf2 (raw mode; pending at initial poll; no adapt launched)
+[ADAPTION] estimate adaptive-data-real-1632-r2-raw: 17 credits
+[ADAPTION] estimate autoscientist-qwen35-2b-training-r2: unavailable (recommend_hyperparams returned no credit estimate)

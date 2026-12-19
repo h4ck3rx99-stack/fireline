@@ -7,7 +7,7 @@ from threading import Lock
 from typing import Any
 
 
-DEFAULT_BASE_MODEL = "Qwen/Qwen3.5-0.8B"
+DEFAULT_BASE_MODEL = "Qwen/Qwen3.5-2B"
 
 
 class LocalCommander:
