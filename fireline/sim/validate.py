@@ -1,10 +1,10 @@
 """Validate fire spread against consecutive FIRMS detections at coarse resolution.
 
 The scored unit is a 4x4 block of 100 m cells (~400 m).  Day-1 detected blocks
-are treated as the known seed footprint; validation measures whether the day-2
-footprint (including those seeds) is predicted.  The executable prefers the
-canonical processed FIRMS table and can build it in memory from raw files when
-the one-command ingest has not yet been run.
+are treated as the known seed footprint. Results include cumulative footprint
+scores and `new_only` scores after removing day-1 blocks from both prediction
+and observation. The executable prefers the canonical processed FIRMS table and
+can build it in memory from raw files when the one-command ingest has not yet run.
 """
 from __future__ import annotations
 
@@ -194,6 +194,16 @@ def binary_scores(predicted: np.ndarray, observed: np.ndarray) -> dict[str, floa
             "tp": tp, "fp": fp, "fn": fn}
 
 
+def _new_only_scores(predicted: np.ndarray, observed: np.ndarray) -> dict[str, float | int]:
+    """Score growth beyond the seed; empty prediction and target score zero."""
+    pred = np.asarray(predicted, dtype=bool)
+    truth = np.asarray(observed, dtype=bool)
+    score = binary_scores(pred, truth)
+    if not pred.any() and not truth.any():
+        score["iou"] = 0.0
+    return score
+
+
 def _event_masks(event: EventPair, grid: GridState) -> tuple[np.ndarray, np.ndarray]:
     seeds = event.day1.loc[event.day1["_row"].between(0, GRID_N - 1) &
                            event.day1["_col"].between(0, GRID_N - 1)]
@@ -208,10 +218,10 @@ def _event_masks(event: EventPair, grid: GridState) -> tuple[np.ndarray, np.ndar
     return aggregate_blocks(seed_cells), aggregate_blocks(observed_cells)
 
 
-def _score_summary(rows: list[dict]) -> dict[str, dict[str, float | int]]:
+def _score_summary(rows: list[dict], mode: str) -> dict[str, dict[str, float | int]]:
     summary: dict[str, dict[str, float | int]] = {}
     for method in METHODS:
-        event_scores = [row["scores"][method] for row in rows]
+        event_scores = [row["scores"][mode][method] for row in rows]
         if not event_scores:
             summary[method] = {"mean_iou": 0.0, "mean_precision": 0.0, "mean_recall": 0.0,
                                "pooled_iou": 0.0, "pooled_precision": 0.0, "pooled_recall": 0.0,
@@ -292,15 +302,22 @@ def validate(fires: pd.DataFrame, raw_dir: str | Path = "data/raw",
                 base.state[seed_cells] = int(CellState.BURNING)
                 event_seed = seed + (index * 1009)
                 method_params = {"physics": params, "wind_slope_off": no_wind_slope}
-                scores: dict[str, dict[str, float | int]] = {}
+                cumulative_scores: dict[str, dict[str, float | int]] = {}
+                new_only_scores: dict[str, dict[str, float | int]] = {}
                 for method, method_override in method_params.items():
                     sim_grid = base.copy()
                     states = run(sim_grid, weather, step_count, seed=event_seed,
                                  params=method_override)
                     burned = np.isin(states[-1], (CellState.BURNING, CellState.BURNT))
                     prediction = aggregate_blocks(burned) | seed_blocks
-                    scores[method] = binary_scores(prediction, target)
-                scores["persistence"] = binary_scores(seed_blocks, target)
+                    cumulative_scores[method] = binary_scores(prediction, target)
+                    new_only_scores[method] = _new_only_scores(
+                        prediction & ~seed_blocks, day2_blocks & ~seed_blocks)
+                cumulative_scores["persistence"] = binary_scores(seed_blocks, target)
+                # Persistence is precisely the day-1 seed. Once those blocks are
+                # removed, it predicts nothing and receives zero new-only scores.
+                new_only_scores["persistence"] = _new_only_scores(
+                    np.zeros_like(seed_blocks), day2_blocks & ~seed_blocks)
                 rows.append({
                     "event_id": event.event_id,
                     "day1_date_utc": event.day1["_time"].min().date().isoformat(),
@@ -310,7 +327,8 @@ def validate(fires: pd.DataFrame, raw_dir: str | Path = "data/raw",
                     "seed_cells": int(seed_cells.sum()),
                     "elapsed_minutes": round(event.elapsed_minutes, 2),
                     "sim_steps": step_count,
-                    "scores": scores,
+                    "scores": {"cumulative": cumulative_scores,
+                               "new_only": new_only_scores},
                 })
             except (ValueError, OSError, IndexError) as exc:
                 unusable.append({"event_id": event.event_id, "reason": str(exc)})
@@ -321,7 +339,11 @@ def validate(fires: pd.DataFrame, raw_dir: str | Path = "data/raw",
             "association_radius_m": float(association_radius_m),
             "max_gap_hours": float(max_gap_hours), "seed": int(seed),
             "random_seeds_common_across_methods": True,
-            "scoring": "cumulative day-2 FIRMS blocks plus day-1 seed blocks",
+            "scoring_modes": {
+                "cumulative": "day-2 FIRMS blocks plus day-1 seed blocks",
+                "new_only": "day-2 blocks minus day-1 seed blocks; predicted seed blocks are also removed",
+                "new_only_persistence": "all metrics are zero because persistence predicts only the removed day-1 seed",
+            },
             "sim_step_min": 10,
         },
         "counts": {
@@ -330,7 +352,7 @@ def validate(fires: pd.DataFrame, raw_dir: str | Path = "data/raw",
             "usable_events": int(len(rows)),
             "unusable_event_pairs": int(len(unusable)),
         },
-        "methods": _score_summary(rows),
+        "methods": {mode: _score_summary(rows, mode) for mode in ("cumulative", "new_only")},
         "events": rows,
         "unusable_events": unusable,
     }
@@ -390,7 +412,7 @@ def main(argv: list[str] | None = None) -> int:
                          world_loader=lambda *a, **k: testworld.make_grid(0, "flat"),
                          weather_loader=weather_for_smoke)
         print(f"spread validation smoke ok: {smoke['counts']['usable_events']} event, "
-              f"{len(smoke['methods'])} methods")
+              f"{len(smoke['methods']['cumulative'])} methods, 2 scoring modes")
         return 0
     with tempfile.TemporaryDirectory(prefix="fireline-spread-validation-load-") as temp:
         fires, source = load_fires_table(args.fires, args.raw, args.schema,
@@ -402,10 +424,12 @@ def main(argv: list[str] | None = None) -> int:
     args.out.write_text(json.dumps(result, indent=2), encoding="utf-8")
     print(f"spread validation: {result['counts']['in_grid_detections']} in-grid detections, "
           f"{result['counts']['usable_events']} usable events; wrote {args.out}")
-    for method, values in result["methods"].items():
-        print(f"  {method}: mean IoU={values['mean_iou']:.3f}, "
-              f"precision={values['mean_precision']:.3f}, recall={values['mean_recall']:.3f}; "
-              f"pooled IoU={values['pooled_iou']:.3f}")
+    for mode, method_results in result["methods"].items():
+        print(f"  {mode}:")
+        for method, values in method_results.items():
+            print(f"    {method}: mean IoU={values['mean_iou']:.3f}, "
+                  f"precision={values['mean_precision']:.3f}, recall={values['mean_recall']:.3f}; "
+                  f"pooled IoU={values['pooled_iou']:.3f}")
     return 0
 
 

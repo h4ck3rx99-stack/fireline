@@ -6,26 +6,31 @@
 available, otherwise normalizes the local raw FIRMS files in memory. It pairs in-grid
 detections from consecutive UTC dates when the timestamp gap is at most 24 hours and
 the great-circle association distance is at most 1 km. It seeds the day-1 cells, uses
-the real grid and 10-minute weather through the day-2 overpass, and scores cumulative
-4x4-cell (~400 m) blocks. `--smoke` runs a small synthetic interface check without
-reading the dataset. The full run writes `runs/spread_validation.json` (ignored by git).
+the real grid and 10-minute weather through the day-2 overpass, and reports cumulative
+and `new_only` scores on 4x4-cell (~400 m) blocks. `new_only` removes day-1 seed blocks
+from both prediction and observation. Persistence therefore predicts nothing and gets
+zero for every `new_only` metric, including events with no new observed blocks.
+`--smoke` runs a small synthetic interface check without reading the dataset. The full
+run writes `runs/spread_validation.json` (ignored by git).
 
 Current local dataset: **145** in-grid FIRMS detections; **17** spatial/temporal event
 pairs; **15 usable** events (2 rejected because their day-1 detections mapped only to
 non-burnable cells).
 
-| Method | Mean IoU | Mean precision | Mean recall | Pooled IoU | Pooled precision | Pooled recall |
-|---|---:|---:|---:|---:|---:|---:|
-| Physics (`physics.yaml`) | 0.265 | 0.347 | 0.804 | 0.134 | 0.139 | 0.778 |
-| Wind and slope off | 0.268 | 0.337 | 0.876 | 0.128 | 0.130 | 0.889 |
-| Persistence (day-1 blocks) | 0.652 | 1.000 | 0.652 | 0.622 | 1.000 | 0.622 |
+| Method | Cumulative mean IoU / P / R | Cumulative pooled IoU / P / R | New-only mean IoU / P / R | New-only pooled IoU / P / R |
+|---|---:|---:|---:|---:|
+| Physics (`physics.yaml`) | 0.265 / 0.347 / 0.804 | 0.134 / 0.139 / 0.778 | 0.083 / 0.085 / 0.317 | 0.030 / 0.031 / 0.412 |
+| Wind and slope off | 0.268 / 0.337 / 0.876 | 0.128 / 0.130 / 0.889 | 0.060 / 0.061 / 0.483 | 0.042 / 0.043 / 0.706 |
+| Persistence (day-1 blocks) | 0.652 / 1.000 / 0.652 | 0.622 / 1.000 / 0.622 | 0.000 / 0.000 / 0.000 | 0.000 / 0.000 / 0.000 |
 
-The physics variants have weak IoU and substantially overpredict blocks; persistence
-scores better on this sparse-detection evaluation. Treat these numbers as a coarse
-consistency check, not perimeter validation: FIRMS points are sparse, an observed
-block is positive when it contains any detection, and 15 events are a small sample.
-Both simulator variants use the same seed and initial conditions per event. Rerun the
-table after a dataset refresh with `python -m fireline.sim.validate`.
+The physics variants have weak IoU and substantially overpredict blocks; their
+new-only scores are especially weak. Cumulative persistence IoU includes the seed
+overlap by construction; new-only persistence is zero because its prediction becomes
+empty after removing those seeds. Treat these numbers as a coarse consistency check,
+not perimeter validation: FIRMS points are sparse, an observed block is positive when
+it contains any detection, and 15 events are a small sample. Both simulator variants
+use the same seed and initial conditions per event. Rerun the table after a dataset
+refresh with `python -m fireline.sim.validate`.
 
 Branch `agent/physics`. Commits: `231f3a5` (engine + yaml + tests), `144987a` (fast neighbour
 shifts), `5462db9` (calibration), `274b98c` (hook tolerance), `f1d9d0b` (lazy exports + HANDOFF),

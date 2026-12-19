@@ -6,7 +6,7 @@ import pandas as pd
 
 from fireline.contracts import FIRE_COLUMNS, GridState, Weather
 from fireline.sim.validate import (
-    aggregate_blocks, binary_scores, find_event_pairs, validate,
+    _new_only_scores, aggregate_blocks, binary_scores, find_event_pairs, validate,
 )
 
 
@@ -62,6 +62,8 @@ def test_binary_scores_and_empty_prediction_are_defined():
     assert score["recall"] == 0.5
     empty = binary_scores(np.zeros((1, 1), bool), np.ones((1, 1), bool))
     assert empty["precision"] == 0.0 and empty["recall"] == 0.0
+    no_growth = _new_only_scores(np.zeros((1, 1), bool), np.zeros((1, 1), bool))
+    assert no_growth["iou"] == no_growth["precision"] == no_growth["recall"] == 0.0
 
 
 def test_validate_uses_actual_weather_and_reports_all_three_methods():
@@ -87,6 +89,14 @@ def test_validate_uses_actual_weather_and_reports_all_three_methods():
     assert report["counts"]["in_grid_detections"] == 2
     assert report["counts"]["usable_events"] == 1
     assert calls["weather"][1] == 144
-    assert set(report["methods"]) == {"physics", "wind_slope_off", "persistence"}
-    assert all("mean_iou" in score and "pooled_iou" in score
-               for score in report["methods"].values())
+    assert set(report["methods"]) == {"cumulative", "new_only"}
+    for mode in report["methods"].values():
+        assert set(mode) == {"physics", "wind_slope_off", "persistence"}
+        assert all("mean_iou" in score and "pooled_iou" in score for score in mode.values())
+    persistence = report["methods"]["new_only"]["persistence"]
+    assert all(persistence[key] == 0.0 for key in
+               ("mean_iou", "mean_precision", "mean_recall",
+                "pooled_iou", "pooled_precision", "pooled_recall"))
+    event_scores = report["events"][0]["scores"]
+    assert set(event_scores) == {"cumulative", "new_only"}
+    assert event_scores["new_only"]["persistence"]["tp"] == 0
