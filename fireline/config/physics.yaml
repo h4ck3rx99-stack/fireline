@@ -1,0 +1,47 @@
+# FIRELINE physics parameters (OWNER: physics agent).
+#
+# Alexandridis-style CA, 8 neighbours, one sim step = 10 min:
+#   p_burn = p_h * (1 + p_veg) * (1 + p_den) * p_w * p_s * f_moist
+#     p_w     = exp(c1*V) * exp(c2*V*(cos(theta) - 1)), theta = angle between the
+#               wind (blowing TO) and the direction i -> j
+#     p_s     = exp(a * slope_angle_ij), slope_angle_ij in degrees, dz / distance
+#     f_moist = (1 - min(fuel_moisture + wetness + rain, 1)) ** moist_exp
+#   A cell burns for `burn_steps` steps of its fuel class, then becomes BURNT.
+#
+# Every key here is flattened to a float for fireline.sim.engine:
+#   burn_steps.GRASS  ->  burn_steps_GRASS      p_veg.TREE  ->  p_veg_TREE
+#   spotting.enabled  ->  spotting_enabled
+# The four calibration knobs are p_h, c1, c2, a (see fireline/sim/calibrate.py).
+params:
+  p_h: 0.18            # base ignition probability per burning neighbour per step
+  c1: 0.055            # wind speed coefficient (speeds up every direction)
+  c2: 0.14             # wind direction coefficient (head fire vs backing fire)
+  a: 0.045             # slope coefficient, per degree of slope angle
+  moist_exp: 1.5       # curvature of the moisture response
+  p_den_scale: 0.6     # p_den = p_den_scale * fuel_density
+  slope_max_deg: 45.0  # clamp |slope angle| used by p_s
+  rain_full_mm: 4.0    # rain per step that fully wets a cell
+  wetness_decay: 0.85  # per-step decay of the wetness layer (wet_line, rain)
+  ignition_prob_weight: 0.0  # 0 = pure physics; >0 lets the ML ignition layer bias p_burn
+  # p_veg: vegetation-type coefficient (1 + p_veg), by canonical FuelClass name
+  p_veg:
+    NONE: 0.0
+    GRASS: 0.35
+    SHRUB: 0.50
+    TREE: 0.60
+    CROP: 0.25
+    WETLAND: 0.10
+  # burn_steps: steps a cell of this fuel class keeps burning (10 min each)
+  burn_steps:
+    NONE: 0
+    GRASS: 2
+    SHRUB: 3
+    TREE: 5
+    CROP: 2
+    WETLAND: 1
+  # short-range spotting (embers), OFF by default; only under strong wind
+  spotting:
+    enabled: false
+    min_wind_ms: 8.0       # no spotting below this wind speed
+    max_cells: 3           # max downwind distance an ember lands (cells)
+    p_per_step: 0.02       # per burning cell per step
