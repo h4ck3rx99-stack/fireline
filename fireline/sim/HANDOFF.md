@@ -1,5 +1,32 @@
 # PHYSICS HANDOFF — `fireline/sim/` + `fireline/config/physics.yaml`
 
+## FIRMS spread validation (`validate.py`)
+
+`python -m fireline.sim.validate` reads canonical `data/processed/fires.csv` when
+available, otherwise normalizes the local raw FIRMS files in memory. It pairs in-grid
+detections from consecutive UTC dates when the timestamp gap is at most 24 hours and
+the great-circle association distance is at most 1 km. It seeds the day-1 cells, uses
+the real grid and 10-minute weather through the day-2 overpass, and scores cumulative
+4x4-cell (~400 m) blocks. `--smoke` runs a small synthetic interface check without
+reading the dataset. The full run writes `runs/spread_validation.json` (ignored by git).
+
+Current local dataset: **145** in-grid FIRMS detections; **17** spatial/temporal event
+pairs; **15 usable** events (2 rejected because their day-1 detections mapped only to
+non-burnable cells).
+
+| Method | Mean IoU | Mean precision | Mean recall | Pooled IoU | Pooled precision | Pooled recall |
+|---|---:|---:|---:|---:|---:|---:|
+| Physics (`physics.yaml`) | 0.265 | 0.347 | 0.804 | 0.134 | 0.139 | 0.778 |
+| Wind and slope off | 0.268 | 0.337 | 0.876 | 0.128 | 0.130 | 0.889 |
+| Persistence (day-1 blocks) | 0.652 | 1.000 | 0.652 | 0.622 | 1.000 | 0.622 |
+
+The physics variants have weak IoU and substantially overpredict blocks; persistence
+scores better on this sparse-detection evaluation. Treat these numbers as a coarse
+consistency check, not perimeter validation: FIRMS points are sparse, an observed
+block is positive when it contains any detection, and 15 events are a small sample.
+Both simulator variants use the same seed and initial conditions per event. Rerun the
+table after a dataset refresh with `python -m fireline.sim.validate`.
+
 Branch `agent/physics`. Commits: `231f3a5` (engine + yaml + tests), `144987a` (fast neighbour
 shifts), `5462db9` (calibration), `274b98c` (hook tolerance), `f1d9d0b` (lazy exports + HANDOFF),
 plus the ROS-tuning commit.
