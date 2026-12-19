@@ -1,0 +1,32 @@
+{
+  "bbox_wgs84": {
+    "south": 11.0,
+    "north": 11.8,
+    "west": 76.2,
+    "east": 77.2
+  },
+  "projected_bounds_m": [
+    630735.2364534071,
+    1216241.4220444208,
+    740391.5967326163,
+    1305379.6755593978
+  ],
+  "crs": "EPSG:32643",
+  "cell_m": 100.0,
+  "shape": [
+    892,
+    1097
+  ],
+  "dem_tiles": [
+    "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N11_00_E076_00_DEM/Copernicus_DSM_COG_10_N11_00_E076_00_DEM.tif",
+    "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N11_00_E077_00_DEM/Copernicus_DSM_COG_10_N11_00_E077_00_DEM.tif"
+  ],
+  "dem_resampling": "bilinear",
+  "dem_void_fill": "nearest neighbour",
+  "dem_void_cells_filled": 3902,
+  "worldcover_url": "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N09E075_Map.tif",
+  "worldcover_year": 2021,
+  "worldcover_resampling": "nearest",
+  "class_fraction_block": "10x10 samples per 100m cell",
+  "npz_bytes": 9002073
+}
