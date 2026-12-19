@@ -1,0 +1,57 @@
+"""CLI entry point for fireline.api.
+
+Default mode runs a fast offline smoke check (< 20 s).
+Use `--serve` to launch the FastAPI server with uvicorn.
+"""
+from __future__ import annotations
+
+import argparse
+
+from fastapi.testclient import TestClient
+
+from fireline.api.app import create_app
+
+
+def _smoke() -> None:
+    app = create_app()
+    client = TestClient(app)
+    h = client.get("/health")
+    assert h.status_code == 200, h.text
+    runs = client.get("/runs")
+    assert runs.status_code == 200, runs.text
+    sim = client.post("/simulate", json={
+        "scenario": "optimised",
+        "seed": 0,
+        "save": False,
+        "overrides": {"n_steps": 18, "wind_speed_ms": 6.5, "wind_dir_deg": 250},
+    })
+    assert sim.status_code == 200, sim.text
+    data = sim.json()
+    assert set(data["replay"].keys()) == {"meta", "grid_static", "frames", "metrics"}
+    res = client.get("/results")
+    assert res.status_code == 200, res.text
+    cr = client.get("/cleaning-report")
+    assert cr.status_code == 200, cr.text
+    print(
+        f"api smoke ok: {runs.json()['count']} run(s), "
+        f"simulated {len(data['replay']['frames'])} frames, "
+        f"burned={data['metrics']['burned_area_ha']} ha"
+    )
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="FIRELINE FastAPI server & smoke check")
+    ap.add_argument("--serve", action="store_true", help="Start uvicorn HTTP server")
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--port", type=int, default=8000)
+    args = ap.parse_args()
+    if args.serve:
+        import uvicorn
+
+        uvicorn.run("fireline.api.app:app", host=args.host, port=args.port, reload=False)
+    else:
+        _smoke()
+
+
+if __name__ == "__main__":
+    main()
