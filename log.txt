@@ -7,3 +7,12 @@
 2026-12-19 [LEAD] Human approved Phase 1 with data fixes: (1) fetch DEM+WorldCover for the full FIRMS box at 100 m, train ignition on all deduped detections, apply to 64x64 sim grid; (2) re-fetch weather from 2018-01-01; (3) FIRMS dedup archive/nrt + cross-satellite (375 m, same overpass/day), drop low conf, log counts. Briefs updated.
 2026-12-19 [LEAD] DECISION: rasterio/pyproj/requests allowed only in data fetch scripts (not the offline pipeline).
 2026-12-19 [LEAD] Launch modes: codex -s workspace-write -a never + network on (no --full-auto flag in codex 0.164); opencode --auto with external_directory deny; agy --dangerously-skip-permissions --sandbox.
+[ADAPTION] estimate adaptive-data: 12 credits
+[ADAPTION] estimate adaptive-data: 12 credits
+[ADAPTION] spent copilot-inference: 0.0002383 credits
+[ADAPTION] estimate copilot-inference-check: 0.003 credits
+[ADAPTION] spent copilot-inference: 0.00249125 credits
+[ADAPTION] estimate copilot-online-check: 0.0001 credits
+[ADAPTION] spent copilot-inference: 3.74e-06 credits
+[ADAPTION] estimate copilot-sitrep-check: 0.0002 credits
+[ADAPTION] spent copilot-inference: 5.321e-05 credits
