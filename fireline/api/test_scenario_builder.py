@@ -171,3 +171,13 @@ def test_batch_matches_single_run(client: TestClient) -> None:
     one = client.post("/simulate", json={"scenario": "no_intervention", "seed": 0, "overrides": ov, "save": False}).json()["metrics"]
     b = client.post("/simulate/batch", json={"scenarios": ["no_intervention"], "seeds": 2, "overrides": ov, "save": False}).json()
     assert b["scenarios"]["no_intervention"]["per_seed"][0]["metrics"] == one
+
+
+def test_run_metrics_endpoint(tmp_path: Path) -> None:
+    runs = tmp_path / "runs"
+    (runs / "real_event").mkdir(parents=True)
+    (runs / "real_event" / "metrics.json").write_text(json.dumps({"summary": {"with_assimilation": {"mean_iou": 0.7}}}), encoding="utf-8")
+    c = TestClient(create_app(runs_dir=runs, web_dist_dir=tmp_path / "d", repo_root=tmp_path))
+    assert c.get("/runs/real_event/metrics").json()["summary"]["with_assimilation"]["mean_iou"] == 0.7
+    assert c.get("/runs/nope/metrics").status_code == 404
+    assert c.get("/runs/..bad/metrics").status_code in (400, 404)

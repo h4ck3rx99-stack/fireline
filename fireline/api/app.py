@@ -1,6 +1,7 @@
 """FastAPI server for FIRELINE offline operations console."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -190,6 +191,21 @@ def create_app(
             return simulate_replay(scenario=scenario, seed=seed, overrides=overrides)
         except ScenarioError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.get("/runs/{run_id}/metrics")
+    def get_run_metrics(run_id: str) -> dict[str, Any]:
+        """Read-only: runs/<run_id>/metrics.json (e.g. the real-event IoU with/without assimilation)."""
+        try:
+            safe = validate_run_id(run_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        path = (runs_path / safe / "metrics.json").resolve()
+        if not str(path).startswith(str(runs_path.resolve())) or not path.is_file():
+            raise HTTPException(status_code=404, detail=f"No metrics.json for run '{safe}'")
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise HTTPException(status_code=500, detail="metrics.json is unreadable") from exc
 
     @app.post("/simulate")
     def post_simulate(req: SimulateRequest) -> dict[str, Any]:

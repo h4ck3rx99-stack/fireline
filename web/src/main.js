@@ -35,6 +35,7 @@ function syncTopbar() {
   if (re && !sc.querySelector("option[value='__re']")) sc.insertAdjacentHTML("beforeend", '<option value="__re">Real event replay</option>'); /* hook: runs/real_event/replay.json */
   const wo = sc.querySelector("option[value='__wi']"); if (wo) wo.remove();
   if (rp && typeof SCN !== "undefined" && SCN.whatIf) { sc.insertAdjacentHTML("beforeend", '<option value="__wi">What-if run</option>'); sc.value = "__wi"; }
+  else if (rp && Array.isArray(rp.meta.observations)) sc.value = "__re";
   else if (rp) sc.value = rp.meta.scenario + "|" + runWeather(S.runId);
   document.getElementById("sel-speed").value = String(S.speed);
   const sr = document.getElementById("scrub"); sr.max = Math.max(0, nFrames() - 1); sr.value = S.fi;
@@ -62,7 +63,8 @@ async function showTab(tab) {
   if (tab === "live" && S.sitrep === null && S.online) copilotFetchSitrep();
 }
 async function selectRun(id) {
-  await ensureReplay(id); S.runId = id; S.fi = Math.min(S.fi, S.replays[id].frames.length - 1);
+  await ensureReplay(id);
+  if (Array.isArray(S.replays[id].meta.observations) && !S.eventMetrics) { try { S.eventMetrics = await api.getRunMetrics(id); } catch (e) { S.eventMetrics = null; } } S.runId = id; S.fi = Math.min(S.fi, S.replays[id].frames.length - 1);
   const g = runEntry("baseline_greedy", runWeather(id)); if (g) await ensureReplay(g.run_id);
   LiveView._cards = false;
 }
@@ -96,7 +98,7 @@ async function boot() {
     await api.health(); S.online = true;
     S.runs = (await api.listRuns()).runs || [];
     if (h.p.get("weather")) S.weather = h.p.get("weather");
-    const want = runEntry(h.p.get("scenario") || "optimised", S.weather) || S.runs[0];
+    const want = h.p.get("runid") ? S.runs.find((r) => r.run_id === h.p.get("runid")) : h.p.get("scenario") === "real_event" ? S.runs.find((r) => r.run_id === "real_event") : runEntry(h.p.get("scenario") || "optimised", S.weather) || S.runs[0];
     if (want) { await selectRun(want.run_id); S.weather = runWeather(want.run_id); }
     if (h.p.get("t")) S.fi = Math.max(0, Math.min(nFrames() - 1, +h.p.get("t")));
     S.showRisk = h.p.get("risk") === "1";
@@ -110,6 +112,7 @@ async function boot() {
   if (h.p.get("ign")) SCN.ign = h.p.get("ign").split(";").map((q) => q.split(",").map(Number));
   if (h.p.get("nogo")) SCN.polys = [h.p.get("nogo").split(";").map((q) => q.split(",").map(Number))];
   if (h.p.get("cut")) SCN.lines = [h.p.get("cut").split(";").map((q) => q.split(",").map(Number))];
+  if (h.p.get("layer")) S.layer = h.p.get("layer");
   if (h.p.get("strat")) SCN.strat = h.p.get("strat");
   await showTab(S.tab);
   if (h.p.get("run") === "1") { await scnRun(); setPlaying(false); S.fi = h.p.get("t") ? +h.p.get("t") : 0; frame(); }

@@ -66,3 +66,23 @@ Round 1 had wind, shift, unit counts, click-to-ignite and Run in a small rail pa
 - Cooldown multiplier rounds integer cooldowns, so x0.25-0.5 can round some types to 0.
 - Batch runs are in-process on the server (process pool); the first run after a fresh server start can take ~40 s if the pre-warm has not finished.
 - Arrival overlay unit/format assumed (minutes, null = never); untested against real backend data.
+
+# Round 2b: forecast layers + real-event mode (agent/design)
+
+## Forecast layers (Live, "Forecast" select under the map)
+Off / Arrival time (1 / 3 / 6 h) / Burn probability 1 h / 3 h / 6 h, from `grid_static.arrival` (`arrival_min`, `p_burn_1h|3h|6h`, `n_runs`, `horizon_min`). Single violet-blue hue drawn under the fire (never competes with burning orange): arrival shows three alpha bands with isochrone outlines (cells at or beyond `horizon_min` are untinted), probability uses alpha = p. A small legend appears top-left of the map. The select disables itself (with a tooltip) when `arrival` is missing or has an `error`. Hash param `layer=arrival|p1|p3|p6` for screenshots; `runid=<run id>` opens any run.
+Tested against a locally generated replay (`runs/arrtest`, from the eval runner on the test world); runs/real had no arrival layers at the time.
+
+## Real event (scenario select: "Real event replay"; also `#live?scenario=real_event`)
+- Loads `runs/real_event/replay.json` (listed by `/runs` as `real_event`) and plays it. Observed FIRMS blocks (`meta.observations`, 16x16 grid, 400 m blocks) are drawn as white outlined squares for every overpass already reached; the latest overpass is bold, earlier ones dashed and faint.
+- Metric cards: mean IoU with assimilation (delta vs without, green), IoU without, overpass count with pooled IoUs, burned area. The Units panel becomes an "Overpasses" table (time, detections, IoU without/with, rows light up as passed).
+- Source of the numbers: new read-only `GET /runs/{run_id}/metrics` in `fireline/api/app.py` (serves `runs/<id>/metrics.json`, 400 on bad ids, 404 if absent); falls back to `meta.comparison` in the replay. Test added in `test_scenario_builder.py`.
+- The real-event replay has no units or wind, so the wind box is hidden and the legend moves to the right.
+
+## Screenshots (runs/screens/)
+`layer-arrival.png`, `layer-burnprob.png`, `real-event.png` (1920x1080), `real-event-1366.png`, `live.png`.
+
+## Gaps
+- Arrival-layer colours/legend not yet seen on real-run data (only the test world).
+- Real-event map is fixed at the 64x64 grid, so the small event sits in one corner; no zoom.
+- Per-overpass squares use the API's block coordinates exactly as given (x,y in blocks); assumed x=col, y=row.
