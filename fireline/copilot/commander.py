@@ -2,17 +2,54 @@
 from __future__ import annotations
 
 import json
-import math
 import re
 from typing import Any, Callable
 
 import numpy as np
 
 from fireline.adaption.client import AdaptionGateway
-from fireline.contracts import GridState, Unit, UnitType, Weather
+from fireline.agents.summary import situation_summary
+from fireline.contracts import Action, ActionKind, GridState, Unit, UnitType, Weather
 
 
 RUN_SCENARIO = Callable[[dict[str, Any]], dict[str, Any]]
+
+
+def run_optimized_what_if(overrides: dict[str, Any],
+                          simulation_context: dict[str, Any]) -> dict[str, Any]:
+    """Run the what-if through the shared real engine and optimiser entry point."""
+    from fireline.eval import runner
+
+    grid = simulation_context["grid0"]
+    scenario = dict(simulation_context.get("scenario_cfg") or
+                    runner.load_yaml("scenario.yaml"))
+    types = simulation_context.get("unit_types")
+    if types is None:
+        unit_cfg = runner.load_yaml("units.yaml")
+        types = runner.unit_types_from_cfg(unit_cfg)
+    else:
+        unit_cfg = None
+    fleet = simulation_context.get("fleet")
+    if fleet is None:
+        unit_cfg = unit_cfg or runner.load_yaml("units.yaml")
+        fleet = unit_cfg.get("fleet") or {}
+    seed = int(simulation_context["seed"])
+    forecast = simulation_context["weather"]
+    if not isinstance(forecast, (list, tuple)):
+        forecast = [forecast] * int(scenario.get("n_steps", 72))
+    weather = [item.with_overrides(**overrides) for item in forecast]
+    if "high_risk" in simulation_context:
+        high_risk = simulation_context["high_risk"]
+    else:
+        score = grid.ignition_prob * grid.value * grid.burnable
+        high_risk = score >= np.quantile(
+            score[grid.burnable], scenario.get("high_risk_quantile", 0.8))
+        high_risk &= grid.burnable
+    result, _ = runner.run_one("optimised", grid, weather, seed, scenario, types,
+                               fleet, high_risk,
+                               ref_unburnt_hr=simulation_context.get("ref_unburnt_hr"),
+                               run_id=f"copilot_what_if_{seed}")
+    return dict(result.metrics)
 
 
 def _plain(value: Any) -> Any:
@@ -27,73 +64,30 @@ def build_situation_summary(grid: GridState, weather: Weather, units: list[Unit]
                             risk: np.ndarray | None = None,
                             growth_cells: int | None = None,
                             warnings: list[str] | None = None) -> dict[str, Any]:
-    """Convert shared contracts into a compact, JSON-safe commander context."""
-    burning = np.argwhere(grid.state == 1)
-    perimeter = int(len(burning))
-    center = (burning.mean(axis=0) if perimeter else np.array([32.0, 32.0]))
-    risk_layer = np.asarray(risk if risk is not None else grid.ignition_prob,
-                            dtype=np.float32)
-    candidates = grid.burnable & (grid.state == 0)
-    scores = np.where(candidates, risk_layer, -1).ravel()
-    top = np.argsort(scores)[-5:][::-1]
-    zones = []
-    for flat in top:
-        if scores[flat] < 0:
+    """Adapt the legacy helper signature to the shared situation summary contract."""
+    plan: list[Action] = []
+    for item in assignments or []:
+        if isinstance(item, Action):
+            plan.append(item)
             continue
-        y, x = divmod(int(flat), grid.shape[1])
-        zones.append({"x": x, "y": y, "score": round(float(scores[flat]), 4)})
-
-    assignment_by_id: dict[str, Any] = {}
-    for assignment in assignments or []:
-        if isinstance(assignment, dict):
-            assignment_by_id[str(assignment.get("unit_id", ""))] = assignment
-        else:
-            assignment_by_id[str(getattr(assignment, "unit_id", ""))] = assignment
-    unit_rows = []
-    assignment_rows = []
-    for unit in units:
-        unit_type = unit_types.get(unit.type)
-        assigned = assignment_by_id.get(unit.id)
-        if isinstance(assigned, dict):
-            action = assigned.get("kind", assigned.get("action", "idle"))
-            target = assigned.get("target", [unit.x, unit.y])
-            score = float(assigned.get("score", assigned.get("priority", 0.0)))
-            reason = str(assigned.get("reason", ""))
-        elif assigned is not None:
-            action = _plain(getattr(assigned, "kind", "idle"))
-            target = getattr(assigned, "target", (unit.x, unit.y))
-            score = float(getattr(assigned, "priority", 0.0))
-            reason = str(getattr(assigned, "reason", ""))
-        else:
-            action, target, score, reason = _plain(unit.action), (unit.x, unit.y), 0.0, ""
-        tx, ty = (int(target[0]), int(target[1])) if not isinstance(target, dict) else (
-            int(target.get("x", unit.x)), int(target.get("y", unit.y)))
-        assignment_rows.append({"unit_id": unit.id, "action": _plain(action),
-                                "target": {"x": tx, "y": ty}, "score": round(score, 4),
-                                "reason": reason})
-        unit_rows.append({"id": unit.id, "type": unit.type, "x": int(unit.x),
-                          "y": int(unit.y), "capacity_left": int(unit.capacity_left),
-                          "cooldown_steps": int(unit.cooldown_left),
-                          "speed_cells_per_step": (unit_type.speed_cells_per_step
-                                                    if unit_type else None),
-                          "status": "cooldown" if unit.cooldown_left else "available"})
-
-    return {
-        "time_min": int(weather.t_min),
-        "fire": {"burning_cells": perimeter,
-                 "burned_cells": int(np.isin(grid.state, (1, 2)).sum()),
-                 "growth_cells_since_previous_step": growth_cells,
-                 "center_xy": [round(float(center[1]), 1), round(float(center[0]), 1)]},
-        "weather": {"wind_speed_ms": round(float(weather.wind_speed_ms), 2),
-                    "wind_dir_from_deg": round(float(weather.wind_dir_deg), 1),
-                    "temp_c": round(float(weather.temp_c), 1),
-                    "rh_pct": round(float(weather.rh_pct), 1),
-                    "rain_mm": round(float(weather.rain_mm), 2)},
-        "top_risk_zones": zones,
-        "units": unit_rows,
-        "current_assignments": assignment_rows,
-        "warnings": list(warnings or []),
-    }
+        if isinstance(item, dict):
+            unit_id = str(item.get("unit_id", item.get("unit", "")))
+            kind = item.get("kind", item.get("action", "idle"))
+            target = item.get("target", item.get("target_xy", (0, 0)))
+            if isinstance(target, dict):
+                target = (target.get("x", 0), target.get("y", 0))
+            plan.append(Action(unit_id, ActionKind(_plain(kind)),
+                               (int(target[0]), int(target[1])),
+                               priority=float(item.get("score", item.get("priority", 0))),
+                               reason=str(item.get("reason", ""))))
+    summary = situation_summary(
+        int(weather.t_min // 10), grid, weather, units, unit_types, plan=plan,
+        prev_burned_ha=(None if growth_cells is None else
+                        float(np.isin(grid.state, (1, 2)).sum() * 0.01 - growth_cells * 0.01)),
+        p_arrive=risk)
+    if warnings:
+        summary["warnings"] = list(warnings)
+    return summary
 
 
 def _json(value: Any) -> str:
@@ -103,21 +97,22 @@ def _json(value: Any) -> str:
 def template_sitrep(summary: dict[str, Any]) -> str:
     fire = summary.get("fire", {})
     wind = summary.get("weather", {})
-    growth = fire.get("growth_cells_since_previous_step")
-    growth_text = "not supplied" if growth is None else f"{growth:+d} cells"
+    growth = fire.get("growth_ha_per_10min")
+    growth_text = "not supplied" if growth is None else f"{growth:+g} ha"
     zones = summary.get("top_risk_zones", [])
-    zone_text = ", ".join(f"({z['x']},{z['y']}) {z['score']:.2f}" for z in zones[:3]) or "none ranked"
+    zone_text = ", ".join(f"{z['zone']} {z['score']:.2f}" for z in zones[:3]) or "none ranked"
+    wind = summary.get("wind", {})
     lines = [
-        f"SITREP 1/6 | T+{summary.get('time_min', 0)} min: {fire.get('burning_cells', 0)} cells burning.",
-        f"SITREP 2/6 | Burned footprint: {fire.get('burned_cells', 0)} cells.",
+        f"SITREP 1/6 | T+{summary.get('t_min', 0)} min: {fire.get('burning_cells', 0)} cells burning.",
+        f"SITREP 2/6 | Burned footprint: {fire.get('burned_ha', 0)} ha.",
         f"SITREP 3/6 | Growth since prior step: {growth_text}.",
-        f"SITREP 4/6 | Wind from {wind.get('wind_dir_from_deg', '?')} deg at {wind.get('wind_speed_ms', '?')} m/s.",
+        f"SITREP 4/6 | Wind from {wind.get('from_deg', '?')} deg at {wind.get('speed_ms', '?')} m/s.",
         f"SITREP 5/6 | Highest-ranked exposed zones: {zone_text}.",
         f"SITREP 6/6 | Units reported: {len(summary.get('units', []))}; use assignments below.",
     ]
-    for assignment in summary.get("current_assignments", []):
+    for assignment in summary.get("assignments", []):
         reason = assignment.get("reason") or "Follow the current optimiser target and priority score."
-        lines.append(f"{assignment.get('unit_id', 'Unit')}: {reason}")
+        lines.append(f"{assignment.get('unit', 'Unit')}: {reason}")
     warnings = summary.get("warnings") or []
     lines.append("Warnings: " + ("; ".join(str(item) for item in warnings)
                                 if warnings else "none evidenced."))
@@ -181,7 +176,8 @@ class IncidentCommander:
                 scenario_metrics = scenario_runner(overrides)
             except Exception:
                 return {"answer": "The local simulator could not complete this scenario."}
-            grounded = {"question": question, "overrides": overrides,
+            grounded = {"question": question, "situation": summary,
+                        "overrides": overrides,
                         "scenario_metrics": scenario_metrics,
                         "current_metrics": current_metrics}
             fallback = (

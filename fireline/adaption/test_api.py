@@ -17,6 +17,11 @@ def test_quality_route_exposes_adaptation_results(tmp_path):
         "quality": {"score_before": 4.0, "score_after": 7.5,
                     "grade_before": "C", "grade_after": "A",
                     "improvement_percent": 87.5},
+        "history": [{"dataset_id": "prior", "status": "succeeded",
+                     "source_rows": 1200, "evaluation_status": "succeeded",
+                     "actual_credits_spent": 12.0,
+                     "quality": {"score_before": 3.0, "score_after": 6.0,
+                                 "grade_before": "D", "grade_after": "B"}}],
     }), encoding="utf-8")
     quality = read_quality(tmp_path)
     assert quality["score_before"] == 4.0
@@ -24,5 +29,7 @@ def test_quality_route_exposes_adaptation_results(tmp_path):
     assert quality["actual_credits_spent"] == 12.0
     assert quality["progress"]["percent"] == 100
     assert quality["estimated_credits"] == 12.0
+    assert quality["history"][0]["score_before"] == 3.0
+    assert quality["history"][0]["score_after"] == 6.0
     router = create_router(tmp_path)
     assert any(route.path == "/adaption/quality" for route in router.routes)

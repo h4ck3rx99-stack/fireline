@@ -18,6 +18,18 @@ def read_quality(root: Path | None = None) -> dict[str, Any]:
         return {"status": "unavailable", "source": None, "score_before": None,
                 "score_after": None, "grade_before": None, "grade_after": None}
     quality = data.get("quality") or {}
+    history = []
+    for run in data.get("history") or []:
+        run_quality = run.get("quality") or {}
+        history.append({"dataset_id": run.get("dataset_id"),
+                        "status": run.get("status"),
+                        "row_count": run.get("source_rows", run.get("row_count")),
+                        "evaluation_status": run.get("evaluation_status"),
+                        "actual_credits_spent": run.get("actual_credits_spent"),
+                        "score_before": run_quality.get("score_before"),
+                        "score_after": run_quality.get("score_after"),
+                        "grade_before": run_quality.get("grade_before"),
+                        "grade_after": run_quality.get("grade_after")})
     return {"status": data.get("status", "uploaded"),
             "source": data.get("source", "unknown"),
             "row_count": data.get("source_rows"),
@@ -29,7 +41,8 @@ def read_quality(root: Path | None = None) -> dict[str, Any]:
             "score_after": quality.get("score_after"),
             "grade_before": quality.get("grade_before"),
             "grade_after": quality.get("grade_after"),
-            "improvement_percent": quality.get("improvement_percent")}
+            "improvement_percent": quality.get("improvement_percent"),
+            "history": history}
 
 
 def create_router(root: Path | None = None):

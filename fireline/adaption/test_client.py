@@ -10,9 +10,21 @@ from fireline.adaption.client import (
 
 def test_load_api_key_sets_process_environment_without_echo(tmp_path, monkeypatch):
     monkeypatch.delenv("ADAPTION_API_KEY", raising=False)
+    monkeypatch.delenv("FIRELINE_OFFLINE", raising=False)
     (tmp_path / ".env").write_text("ADAPTION_API_KEY='sample-secret'\n", encoding="utf-8")
     assert load_api_key(tmp_path) == "sample-secret"
     assert __import__("os").environ["ADAPTION_API_KEY"] == "sample-secret"
+
+
+def test_offline_mode_skips_environment_file_and_sdk(tmp_path, monkeypatch):
+    monkeypatch.setenv("FIRELINE_OFFLINE", "1")
+    monkeypatch.delenv("ADAPTION_API_KEY", raising=False)
+    (tmp_path / ".env").write_text("ADAPTION_API_KEY='must-not-be-read'\n", encoding="utf-8")
+    assert load_api_key(tmp_path) is None
+    gateway = AdaptionGateway(tmp_path)
+    assert gateway.sdk_client() is None
+    assert gateway.generate("prompt", "rules", "offline template") == "offline template"
+    assert not (tmp_path / "runs" / "adaption_cache").exists()
 
 
 def test_gateway_uses_template_when_sdk_key_is_unavailable(tmp_path, monkeypatch):
