@@ -61,3 +61,4 @@
 2026-12-19 [ML] DONE: tests self-contained (fresh clone).
 2026-12-19 [ADAPTION] DONE: dataset rebuilt from real optimiser runs (est. 17 credits), FIRELINE_OFFLINE=1 switch.
 2026-12-19 [LEAD] MERGED physics/ml/adaption freeze fixes; fixed api copilot router call (signature drift). Suite 120 passed offline, no credit spend during tests. 22:27 FEATURE FREEZE.
+2026-12-19 [LEAD] FINAL table (runs/final, 30 seeds, real grid): steady opt vs greedy burned -155.8 ha [-275,-37] (-33.6%), containment -104 min [-163,-45]; resources/travel n.s. Wind shift: burned -200 ha [-392,-7] (-22.9%), containment -120 min, resources -35 [-58,-12], travel +5 km n.s. Saved to docs/RESULTS.md.
