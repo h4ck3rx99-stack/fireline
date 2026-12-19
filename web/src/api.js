@@ -7,7 +7,7 @@ async function requestJson(url, options = {}) {
     let detail = `${res.status} ${res.statusText}`;
     try {
       const body = await res.json();
-      if (body?.detail) detail = body.detail;
+      if (body?.detail) detail = typeof body.detail === "string" ? body.detail : body.detail.map((d) => (d.loc ? d.loc.slice(1).join(".") + ": " : "") + d.msg).join("; ");
     } catch {
       // keep status text
     }
@@ -33,10 +33,12 @@ export const api = {
   getResults: (run = "real") => requestJson(`/results?run=${encodeURIComponent(run)}`),
   getCleaningReport: () => requestJson("/cleaning-report"),
   getAdaptionQuality: () => requestJson("/adaption/quality"),
-  setCopilotContext: (runId, frameIdx) =>
+  simulateBatch: (payload) => requestJson("/simulate/batch", { method: "POST", body: JSON.stringify(payload) }),
+  uploadCsv: (payload) => requestJson("/data/upload", { method: "POST", body: JSON.stringify(payload) }),
+  setCopilotContext: (runId, frameIdx, scenario) =>
     requestJson("/copilot/context", {
       method: "POST",
-      body: JSON.stringify({ run_id: runId, frame_idx: frameIdx }),
+      body: JSON.stringify({ run_id: runId, frame_idx: frameIdx, scenario: scenario || null }),
     }),
   getSitrep: () => requestJson("/copilot/sitrep"),
   askCopilot: (question) =>

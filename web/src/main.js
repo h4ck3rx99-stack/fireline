@@ -31,6 +31,8 @@ function syncTopbar() {
     const seeds = [...new Set(S.runs.map((r) => r.seed))];
     document.getElementById("sel-seed").innerHTML = seeds.map((s) => '<option>Seed ' + s + "</option>").join("");
   }
+  const re = S.runs.find((r) => r.run_id === "real_event" || r.folder === "real_event");
+  if (re && !sc.querySelector("option[value='__re']")) sc.insertAdjacentHTML("beforeend", '<option value="__re">Real event replay</option>'); /* hook: runs/real_event/replay.json */
   const wo = sc.querySelector("option[value='__wi']"); if (wo) wo.remove();
   if (rp && typeof SCN !== "undefined" && SCN.whatIf) { sc.insertAdjacentHTML("beforeend", '<option value="__wi">What-if run</option>'); sc.value = "__wi"; }
   else if (rp) sc.value = rp.meta.scenario + "|" + runWeather(S.runId);
@@ -70,7 +72,8 @@ function bind() {
   document.getElementById("sel-speed").addEventListener("change", (e) => { S.speed = +e.target.value; if (S.playing) setPlaying(true); });
   document.getElementById("sel-scen").addEventListener("change", async (e) => {
     if (e.target.value === "__wi") return;
-    const [s, w] = e.target.value.split("|"); SCN.whatIf = null; SCN.ign = []; const r = runEntry(s, w); S.weather = w;
+    if (e.target.value === "__re") { const re = S.runs.find((r) => r.run_id === "real_event" || r.folder === "real_event"); if (re) { SCN.whatIf = null; SCN.set = null; await selectRun(re.run_id); await showTab("live"); } return; }
+    const [s, w] = e.target.value.split("|"); SCN.whatIf = null; SCN.set = null; SCN.summary = null; const r = runEntry(s, w); S.weather = w;
     if (r) { await selectRun(r.run_id); S.sitrep = null; await showTab("live"); }
   });
   window.addEventListener("keydown", (e) => {
@@ -103,10 +106,15 @@ async function boot() {
     S.adaption = aq.status === "fulfilled" ? aq.value : { status: "unavailable" };
   } catch (e) { S.online = false; }
   if (h.p.get("scn") === "1") SCN.open = true;
+  if (h.p.get("preset")) { scnSeed(); scnPreset(h.p.get("preset")); }
   if (h.p.get("ign")) SCN.ign = h.p.get("ign").split(";").map((q) => q.split(",").map(Number));
-  if (h.p.get("ws")) { scnSeed(); SCN.wind_speed_ms = +h.p.get("ws"); SCN.wind_dir_deg = +(h.p.get("wd") || 270); SCN.shift_at = h.p.get("ss") || ""; }
+  if (h.p.get("nogo")) SCN.polys = [h.p.get("nogo").split(";").map((q) => q.split(",").map(Number))];
+  if (h.p.get("cut")) SCN.lines = [h.p.get("cut").split(";").map((q) => q.split(",").map(Number))];
+  if (h.p.get("strat")) SCN.strat = h.p.get("strat");
   await showTab(S.tab);
-  if (h.p.get("run") === "1") { await scnRun(); if (h.p.get("t")) { S.fi = +h.p.get("t"); frame(); } }
+  if (h.p.get("run") === "1") { await scnRun(); setPlaying(false); S.fi = h.p.get("t") ? +h.p.get("t") : 0; frame(); }
   if (h.p.get("play") === "1") setPlaying(true);
 }
+
+window.__fl = { S, SCN, setPlaying, frame, scnOverrides }; /* debug/test hook */
 boot();

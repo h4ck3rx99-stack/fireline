@@ -140,6 +140,14 @@ function renderMap(canvas, o) {
     }
   }
 
+  if (o.showArrival && gs.arrival) {
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+      const a = gs.arrival[r][c];
+      if (a === null || a === undefined || a < 0) continue;
+      ctx.fillStyle = Math.floor(a / 60) % 2 ? "rgba(255,255,255,0.12)" : "rgba(255,255,255,0.26)";
+      ctx.fillRect(c * cell, r * cell, cell + 0.4, cell + 0.4);
+    }
+  }
   const burning = [];
   for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
     const s = frame.state[r][c];
@@ -159,10 +167,7 @@ function renderMap(canvas, o) {
     for (const [r, c] of burning) ctx.fillRect(c * cell + ins, r * cell + ins, cell - 2 * ins, cell - 2 * ins);
   }
 
-  if (o.ignitions) for (const [ix, iy] of o.ignitions) {
-    ctx.beginPath(); ctx.arc((ix + 0.5) * cell, (iy + 0.5) * cell, Math.max(5, cell * 0.8), 0, 6.2832);
-    ctx.lineWidth = 2; ctx.strokeStyle = "#FF6A1A"; ctx.stroke();
-  }
+  if (o.builder) drawBuilder(ctx, cell, o.builder);
   // trails: last 6 steps
   const trails = {};
   for (let i = Math.max(0, fi - 6); i <= fi; i++) for (const u of replay.frames[i].units) (trails[u.id] = trails[u.id] || []).push([u.x, u.y]);
@@ -186,5 +191,37 @@ function renderMap(canvas, o) {
       ctx.lineWidth = 2.5; ctx.strokeStyle = "#3FD0E0"; ctx.stroke();
     }
     glyph(ctx, u.type, x, y, gsz);
+  }
+}
+
+/* Scenario-builder overlays: no-go polygons, pre-cut lines, pending ignitions, draggable unit starts. */
+function drawBuilder(ctx, cell, b) {
+  const P = (p) => [(p[0] + 0.5) * cell, (p[1] + 0.5) * cell];
+  const path = (pts, close) => { ctx.beginPath(); pts.forEach((p, i) => { const q = P(p); i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]); }); if (close) ctx.closePath(); };
+  for (const poly of b.polys || []) {
+    path(poly, true); ctx.fillStyle = "rgba(230,232,235,0.16)"; ctx.fill();
+    ctx.setLineDash([5, 4]); ctx.lineWidth = 2; ctx.strokeStyle = "#E6E8EB"; ctx.stroke(); ctx.setLineDash([]);
+  }
+  for (const ln of b.lines || []) {
+    path(ln, false); ctx.lineWidth = Math.max(3, cell * 0.5); ctx.strokeStyle = "rgba(63,208,224,0.55)"; ctx.setLineDash([6, 4]); ctx.lineCap = "round"; ctx.stroke(); ctx.setLineDash([]);
+  }
+  const d = b.draft || [];
+  if (d.length) {
+    const pts = b.hover ? d.concat([b.hover]) : d;
+    path(pts, false); ctx.lineWidth = 2; ctx.setLineDash([3, 3]); ctx.strokeStyle = b.tool === "cut" ? "#3FD0E0" : "#E6E8EB"; ctx.stroke(); ctx.setLineDash([]);
+    for (const p of d) { const q = P(p); ctx.beginPath(); ctx.arc(q[0], q[1], 3.5, 0, 6.2832); ctx.fillStyle = "#fff"; ctx.fill(); }
+  }
+  for (const [ix, iy] of b.ign || []) {
+    const q = P([ix, iy]);
+    ctx.beginPath(); ctx.arc(q[0], q[1], Math.max(6, cell * 0.9), 0, 6.2832); ctx.lineWidth = 2; ctx.strokeStyle = "#FF6A1A"; ctx.stroke();
+    ctx.beginPath(); ctx.arc(q[0], q[1], Math.max(2.5, cell * 0.3), 0, 6.2832); ctx.fillStyle = "#FF6A1A"; ctx.fill();
+  }
+  if (b.starts) {
+    const gsz = Math.max(12, Math.min(20, cell * 1.7));
+    for (const [id, p] of Object.entries(b.starts)) {
+      const q = P(p);
+      ctx.beginPath(); ctx.arc(q[0], q[1], gsz * 0.95, 0, 6.2832); ctx.lineWidth = 2; ctx.strokeStyle = b.drag === id ? "#FF6A1A" : "rgba(255,255,255,0.6)"; ctx.setLineDash([3, 3]); ctx.stroke(); ctx.setLineDash([]);
+      glyph(ctx, id.replace(/_\d+$/, ""), q[0], q[1], gsz);
+    }
   }
 }

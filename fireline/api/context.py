@@ -185,6 +185,11 @@ class CopilotContextStore:
         self._lock = threading.Lock()
         self.run_id: str | None = None
         self.frame_idx: int = 0
+        self.scenario: dict[str, Any] | None = None
+
+    def set_scenario(self, scenario: dict[str, Any] | None) -> None:
+        with self._lock:
+            self.scenario = scenario if isinstance(scenario, dict) else None
 
     def update(self, run_id: str | None, frame_idx: int = 0) -> None:
         with self._lock:
@@ -216,7 +221,13 @@ class CopilotContextStore:
         rep, fidx = self._active_replay()
         if rep is None:
             return _replay_frame_to_summary({"frames": []}, 0)
-        return _replay_frame_to_summary(rep, fidx)
+        summary = _replay_frame_to_summary(rep, fidx)
+        with self._lock:
+            sc = self.scenario
+        if sc:
+            summary["scenario_overrides"] = sc
+            summary.setdefault("warnings", []).append("Scenario builder overrides active: " + ", ".join(sorted(sc)))
+        return summary
 
     def get_metrics(self) -> dict[str, Any] | None:
         rep, _ = self._active_replay()

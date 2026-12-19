@@ -32,6 +32,7 @@ from fireline.contracts import (
     Weather,
     replay_to_json,
 )
+from fireline.api.validate import ScenarioError
 from fireline.testworld import ignite, make_grid, make_units, make_weather
 
 DEFAULT_UNIT_COUNTS: dict[str, int] = {
@@ -193,6 +194,55 @@ def _load_eval_world(
     return "test", g, s
 
 
+def _run_scenario(runner, *, scenario, grid0, weather, seed, sc, types, fleet, high_risk, run_id, extra, user_ign):
+    """Mirror of runner.run_one with scenario-builder extras (start positions, cooldown mult,
+    user ignitions replace the default, pre-cut firebreaks kept). Same sim/policies/metrics."""
+    from fireline.agents.policies import GreedyPolicy, OptimisedPolicy
+    from fireline.agents.units import UnitController
+    from fireline.eval.simfallback import get_sim
+
+    _, run, sim_name = get_sim()
+    n_steps = int(sc.get("n_steps", DEFAULT_N_STEPS))
+    burn = int(sc.get("burn_steps", 3))
+    g = grid0 if user_ign else ignite(grid0, seed=seed, burn_steps=burn)
+    if not user_ign:
+        for k in range(1, int(sc.get("ignitions", 1))):
+            g = ignite(g, seed=seed * 1000 + k, burn_steps=burn)
+    for x, y in sc.get("no_go_cells") or []:
+        g.travel_cost[y, x] = np.inf
+    mult = float(extra.get("cooldown_mult", 1.0))
+    if mult != 1.0:
+        import dataclasses
+        types = {k: dataclasses.replace(t, cooldown_steps=int(round(t.cooldown_steps * mult))) for k, t in types.items()}
+    units = runner.make_fleet(g, types, fleet) if scenario != "no_intervention" else []
+    for u in units:
+        p = (extra.get("unit_starts") or {}).get(u.id)
+        if p:
+            u.x, u.y = int(p[0]), int(p[1])
+    ctl = UnitController(units, types)
+    policy = None
+    if scenario == "baseline_greedy":
+        policy = GreedyPolicy()
+    elif scenario == "optimised":
+        policy = OptimisedPolicy(seed=seed, **(sc.get("optimiser") or {}))
+    hook = ctl.hook(runner._Delayed(policy, int(sc.get("dispatch_delay_steps", 0))) if policy else None)
+    final: dict[str, Any] = {}
+
+    def capture(t, grid, w):
+        final["g"] = grid
+        return grid
+
+    states = run(g, weather, n_steps, seed=seed, hooks=[hook, capture])
+    gfin = final.get("g", g)
+    gfin.state = states[-1].copy()
+    m = runner.metrics(states, ctl, high_risk, None)
+    meta: dict[str, Any] = {"sim": sim_name, "n_steps": n_steps}
+    if isinstance(policy, OptimisedPolicy):
+        meta["replans"] = policy.replans
+    res = RunResult(run_id=run_id, scenario=scenario, seed=seed, frames=ctl.frames, metrics=m, meta=meta)
+    return res, gfin
+
+
 def simulate_with_runner(
     scenario: str,
     seed: int,
@@ -270,13 +320,18 @@ def simulate_with_runner(
     else:
         high_risk = np.zeros_like(grid0.burnable, dtype=bool)
 
-    # Extra ignitions [[x, y], ...] applied onto grid0 before runner.run_one
-    grid_start = grid0
+    # User ignitions [[x, y], ...] REPLACE the default risk-model placement.
+    grid_start = grid0.copy()
     extra_ign = ov["ignitions"]
     if extra_ign:
-        n = grid0.shape[0]
-        clamped = [(max(0, min(n - 1, x)), max(0, min(n - 1, y))) for x, y in extra_ign]
-        grid_start = ignite(grid0, cells=clamped, seed=seed, burn_steps=int(sc.get("burn_steps", 3)))
+        if not any(bool(grid0.burnable[y, x]) for x, y in extra_ign):
+            raise ScenarioError("none of the ignition cells is burnable (water / non-burnable)")
+        grid_start = ignite(grid0, cells=[tuple(c) for c in extra_ign], seed=seed, burn_steps=int(sc.get("burn_steps", 3)))
+    fb = [(x, y) for x, y in (raw_ov.get("firebreak_cells") or []) if grid0.burnable[y, x]]
+    for x, y in fb:
+        grid_start.state[y, x] = CellState.SUPPRESSED
+    if raw_ov.get("no_go_cells"):
+        sc["no_go_cells"] = [tuple(c) for c in raw_ov["no_go_cells"]]
 
     if run_id is None:
         h = _short_override_hash({
@@ -285,19 +340,13 @@ def simulate_with_runner(
             "unit_counts": fleet,
             "shift": shift,
             "shift_at_step": ws_cfg.get("at_step") if shift else None,
+            **{k: raw_ov[k] for k in ("no_go_cells", "firebreak_cells", "cooldown_mult", "unit_starts") if raw_ov.get(k)},
         })
         run_id = f"sim_{scenario}_s{seed}_{h}"
 
-    res, _gfin = runner.run_one(
-        scenario=scenario,
-        grid0=grid_start,
-        weather=weather,
-        seed=seed,
-        sc=sc,
-        types=types,
-        fleet=fleet,
-        high_risk=high_risk,
-        run_id=run_id,
+    res, _gfin = _run_scenario(
+        runner, scenario=scenario, grid0=grid_start, weather=weather, seed=seed, sc=sc, types=types,
+        fleet=fleet, high_risk=high_risk, run_id=run_id, extra=raw_ov, user_ign=bool(extra_ign),
     )
     res.meta.update({
         "fake": False,
@@ -319,6 +368,10 @@ def simulate_with_runner(
             "shift_speed_ms": ws_cfg.get("wind_speed_ms"),
             "ignitions": extra_ign,
             "unit_counts": fleet,
+            "no_go_cells": raw_ov.get("no_go_cells"),
+            "firebreak_cells": raw_ov.get("firebreak_cells"),
+            "cooldown_mult": float(raw_ov.get("cooldown_mult", 1.0)),
+            "unit_starts": raw_ov.get("unit_starts"),
         },
         "weather": _weather_to_meta(weather),
     })
@@ -496,3 +549,38 @@ def make_synthetic_results(n_seeds: int = 30) -> dict[str, Any]:
         "scenarios": steady["scenarios"],
         "paired_opt_minus_base": steady["paired_opt_minus_base"],
     }
+
+
+def simulate_job(scenario: str, seed: int, overrides: dict[str, Any], keep: bool) -> tuple[dict[str, Any] | None, str, dict[str, float]]:
+    """Process-pool worker: returns (replay or None, run_id, metrics)."""
+    rep = simulate_replay(scenario=scenario, seed=seed, overrides=overrides)
+    return (rep if keep else None), str(rep["meta"]["run_id"]), rep["metrics"]
+
+
+_POOL: Any = None
+_POOL_LOCK = threading.Lock()
+
+
+def get_pool() -> Any:
+    """Lazily created process pool for live-preview batches (each worker caches the world)."""
+    global _POOL
+    with _POOL_LOCK:
+        if _POOL is None:
+            import os
+            from concurrent.futures import ProcessPoolExecutor
+            _POOL = ProcessPoolExecutor(max_workers=max(1, min(8, (os.cpu_count() or 2) - 1)))
+        return _POOL
+
+
+def run_batch(jobs: list[tuple[str, int]], overrides: dict[str, Any], keep_seed: int) -> list[tuple[dict[str, Any] | None, str, dict[str, float]]]:
+    try:
+        futs = [get_pool().submit(simulate_job, sc, sd, overrides, sd == keep_seed) for sc, sd in jobs]
+        return [f.result() for f in futs]
+    except ScenarioError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - broken pool: fall back to serial in-process
+        if isinstance(exc, ValueError):
+            raise
+        global _POOL
+        _POOL = None
+        return [simulate_job(sc, sd, overrides, sd == keep_seed) for sc, sd in jobs]

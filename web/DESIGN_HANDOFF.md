@@ -27,3 +27,42 @@ Scope: `web/` only. No backend, API or contract changes. `npm run build` passes;
 6. Live metric cards show final metrics of the seed replay (burned ha etc.), with live affected-area in the map overlay. Single-seed cards can differ from the 30-seed headline (stated on Compare).
 7. At 1366x768 the SITREP box is height-capped and scrolls internally.
 8. Wind-shift optimised replay for seed 0 genuinely has the same metrics as steady (106 ha); not a UI bug.
+
+
+# Round 2: scenario builder (agent/design)
+
+Scope: `web/` plus `fireline/api/` (validation, upload, batch). No edits to contracts.py, sim/, model/, data/, agents/, eval/.
+
+## What already worked (round 1) vs what was built
+Round 1 had wind, shift, unit counts, click-to-ignite and Run in a small rail panel. That panel was replaced by the full left drawer below.
+
+## Left drawer on Live ("Scenario builder" button under the map; `web/src/builder.js`)
+- **Ignition**: click cells to add/remove (non-burnable cells refused), "Random by risk" (samples `grid_static.ignition_prob`), Clear. With none set the risk model places the ignition (backend default). User ignitions now REPLACE the random one.
+- **Weather**: wind 0-60 km/h, draggable direction dial (+ numeric), RH %, temperature, optional wind shift at T+X min (direction, km/h). Converted to m/s for the API.
+- **Resources**: count per type, cooldown multiplier 0.25-4, drag unit start positions (fan around the base on first use; Reset positions).
+- **Map tools**: draw no-go polygon (click vertices; Enter/double-click/Finish), draw pre-cut firebreak line; chips to delete. Overlays drawn on the map.
+- **Strategy**: None / Greedy / Optimised / All three. **Run live preview**: `POST /simulate/batch` (5 seeds), labelled "live preview, 5 seeds; official results use 30"; seed 0 replay plays automatically, a small table gives 5-seed means per strategy (click a row to view that strategy). Metric cards compare against the greedy run of the same batch.
+- **Presets**: "Wenlock grassland, afternoon wind" (grass cell, 25 km/h from 250, RH 22, 31 C), "Night, low wind", "Wind shift to NE" (shift at T+240). **Save JSON / Load JSON / Reset**.
+- **Copilot**: `POST /copilot/context` now carries the scenario overrides while a what-if is active (`scenario` field, surfaced in the context summary warnings).
+- **Upload CSV** (terrain or weather): optional `canonical=column` mapping lines; sent to `POST /data/upload`; success card or the backend's clear error (missing columns, file columns listed).
+- Layout: at >=1500 px wide the drawer sits left of the map, rail stays. Below that the rail is hidden while the drawer is open (drawer fills the space). Live with the drawer closed still fits 1366x768 with no scroll.
+- Hooks left for later backend work: "Arrival-time overlay" checkbox appears when `grid_static.arrival` exists (banded white tint, minutes assumed); "Real event replay" scenario option appears when a `real_event` run exists. `meta.observations` is not rendered yet.
+- Debug hook: `window.__fl` exposes state for scripted tests.
+
+## Backend (fireline/api/)
+- `validate.py`: strict validation for every `/simulate`, `/simulate/pair`, `/simulate/batch` input; unknown keys, wrong types, NaN/bool, out-of-range numbers, cells out of the 64x64 bounds, polygon/line/vertex/ignition counts, unit caps (12 per type, 30 total), unit_starts ids vs counts, seeds 0..100000, batch seeds 1..5 -> HTTP 422. Server rasterises polygons and lines.
+- `simulator.py`: new overrides `no_go_polygons`, `precut_lines` (initial SUPPRESSED cells), `cooldown_mult`, `unit_starts`, `rh_pct`/`temp_c` (already mapped to Weather), `ignitions` replacing the default. Implemented via `_run_scenario`, a mirror of `eval.runner.run_one` (same sim, policies, metrics) because run_one cannot take start positions or cooldown scaling and eval/ is off limits. Run ids now include the new keys (no collisions). Non-burnable-only ignitions -> 422.
+- `/simulate/batch`: strategies x seeds in a lazily created process pool (warm: all three strategies x 5 seeds ~6 s; first call after server start ~40 s, so the pool is pre-warmed in the background at startup). Results are identical to single `/simulate` runs.
+- `upload.py` + `POST /data/upload` (JSON body `{kind, filename, content, mapping}`): runs `fireline.data.clean` in a temp dir with a temp schema copy; never touches `data/processed`, `data/raw` or `fireline/config/schema.yaml` (tests assert this). FIRMS upload not supported in the live builder.
+- `/simulate` invalid scenario now returns 422 (was 400); the old test was updated.
+- Tests: `fireline/api/test_scenario_builder.py` (40+ bad-input cases, rasterisers, applied overrides, batch, upload isolation, determinism).
+
+## Screenshots (runs/screens/)
+`live.png`, `live-1366.png`, `builder-open.png` (no-go, pre-cut line, ignition, preset), `builder-1366.png`, `builder-run.png` (wind-shift preset result + 3-strategy table), `builder-run-tools.png` (tools + run + upload error), `builder-tools.png`, `builder-upload-error.png`, plus the round 1 tab shots.
+
+## Known gaps
+- Upload only validates and cleans in a temp dir; it does not feed the uploaded data into the simulation (no safe non-overwriting path exists without editing data/). Weather/terrain only.
+- Unit start drag works on a fan layout; units default to one shared base when no start is set.
+- Cooldown multiplier rounds integer cooldowns, so x0.25-0.5 can round some types to 0.
+- Batch runs are in-process on the server (process pool); the first run after a fresh server start can take ~40 s if the pre-warm has not finished.
+- Arrival overlay unit/format assumed (minutes, null = never); untested against real backend data.

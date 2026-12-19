@@ -4,14 +4,16 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from fireline.api.context import CopilotContextStore
-from fireline.api.simulator import make_synthetic_results, simulate_replay
+from fireline.api.simulator import make_synthetic_results, run_batch, simulate_replay
+from fireline.api.upload import ingest_upload
+from fireline.api.validate import MAX_LIVE_SEEDS, ScenarioError, validate_overrides, validate_scenario, validate_seed
 from fireline.api.storage import (
     DEFAULT_RUNS_DIR,
     list_runs,
@@ -39,9 +41,25 @@ class SimulatePairRequest(BaseModel):
     save: bool = True
 
 
+class SimulateBatchRequest(BaseModel):
+    scenarios: list[str] = Field(default_factory=lambda: ["optimised"])
+    seeds: int = 5
+    seed_start: int = 0
+    overrides: dict[str, Any] = Field(default_factory=dict)
+    save: bool = True
+
+
+class UploadRequest(BaseModel):
+    kind: str = "terrain"          # terrain | weather | firms
+    filename: str = "upload.csv"
+    content: str = ""              # CSV text
+    mapping: dict[str, str] = Field(default_factory=dict)   # canonical column -> uploaded column
+
+
 class CopilotContextRequest(BaseModel):
     run_id: str | None = None
     frame_idx: int = 0
+    scenario: dict[str, Any] | None = None   # current scenario-builder overrides
 
 
 def _detect_sim_backend() -> str:
@@ -108,7 +126,26 @@ def create_app(
     @app.post("/copilot/context")
     def post_copilot_context(req: CopilotContextRequest) -> dict[str, Any]:
         ctx_store.update(req.run_id, req.frame_idx)
+        ctx_store.set_scenario(req.scenario)
         return {"ok": True, "run_id": ctx_store.run_id, "frame_idx": ctx_store.frame_idx}
+
+    @app.on_event("startup")
+    def _prewarm_pool() -> None:  # live-preview workers load the world once, off the request path
+        import os
+        import threading
+
+        if os.environ.get("FIRELINE_NO_PREWARM") or os.environ.get("PYTEST_CURRENT_TEST"):
+            return
+
+        def warm() -> None:
+            try:
+                from fireline.api.simulator import get_pool, simulate_job
+                pool = get_pool()
+                for f in [pool.submit(simulate_job, "no_intervention", 0, {"n_steps": 12}, False) for _ in range(pool._max_workers)]:
+                    f.result()
+            except Exception:  # noqa: BLE001
+                pass
+        threading.Thread(target=warm, daemon=True).start()
 
     @app.get("/health")
     def health() -> dict[str, Any]:
@@ -142,14 +179,22 @@ def create_app(
             raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found")
         return replay
 
+    def _clean(scenario: str, seed: Any, overrides: Any) -> tuple[str, int, dict[str, Any]]:
+        try:
+            return validate_scenario(scenario), validate_seed(seed), validate_overrides(overrides)
+        except ScenarioError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    def _simulate(scenario: str, seed: int, overrides: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return simulate_replay(scenario=scenario, seed=seed, overrides=overrides)
+        except ScenarioError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     @app.post("/simulate")
     def post_simulate(req: SimulateRequest) -> dict[str, Any]:
-        if req.scenario not in SCENARIOS:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Invalid scenario '{req.scenario}'. Expected one of {list(SCENARIOS)}.",
-            )
-        replay = simulate_replay(scenario=req.scenario, seed=req.seed, overrides=req.overrides)
+        scenario, seed, ov = _clean(req.scenario, req.seed, req.overrides)
+        replay = _simulate(scenario, seed, ov)
         run_id = str(replay["meta"]["run_id"])
         saved_path: str | None = None
         if req.save:
@@ -158,18 +203,63 @@ def create_app(
             ctx_store.update(run_id, 0)
         return {
             "run_id": run_id,
-            "scenario": req.scenario,
-            "seed": req.seed,
+            "scenario": scenario,
+            "seed": seed,
             "backend": replay["meta"].get("backend", "unknown"),
             "saved_path": saved_path,
             "metrics": replay["metrics"],
             "replay": replay,
         }
 
+    @app.post("/simulate/batch")
+    def post_simulate_batch(req: SimulateBatchRequest) -> dict[str, Any]:
+        """Live preview: several strategies x up to 5 seeds. Replays returned for seed_start only."""
+        if not 1 <= req.seeds <= MAX_LIVE_SEEDS:
+            raise HTTPException(status_code=422, detail=f"seeds must be between 1 and {MAX_LIVE_SEEDS} for live preview")
+        if not req.scenarios or len(set(req.scenarios)) != len(req.scenarios) or len(req.scenarios) > len(SCENARIOS):
+            raise HTTPException(status_code=422, detail="scenarios must be a non-empty list of distinct strategies")
+        first = None
+        for sc in req.scenarios:
+            first = _clean(sc, req.seed_start, req.overrides)
+        _, _, ov = first
+        out: dict[str, Any] = {"n_seeds": req.seeds, "seed_start": req.seed_start, "scenarios": {}, "run_ids": {}, "replays": {},
+                               "label": f"live preview, {req.seeds} seeds; official results use 30"}
+        jobs = [(sc, req.seed_start + k) for sc in req.scenarios for k in range(req.seeds)]
+        for _, sd in jobs:
+            validate_seed(sd)
+        try:
+            res = run_batch(jobs, ov, req.seed_start)
+        except ScenarioError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        by_sc: dict[str, list[dict[str, Any]]] = {sc: [] for sc in req.scenarios}
+        for (sc, sd), (rep, rid, metrics) in zip(jobs, res):
+            by_sc[sc].append({"seed": sd, "metrics": metrics})
+            if rep is not None:
+                out["replays"][sc] = rep
+                out["run_ids"][sc] = rid
+                if req.save:
+                    save_replay(rid, rep, runs_path)
+        for sc, per_seed in by_sc.items():
+            keys = [m for m in per_seed[0]["metrics"] if isinstance(per_seed[0]["metrics"][m], (int, float))]
+            mean = {m: sum(p["metrics"][m] for p in per_seed) / len(per_seed) for m in keys}
+            out["scenarios"][sc] = {"per_seed": per_seed, "mean": mean}
+        if req.save and out["run_ids"]:
+            ctx_store.update(next(iter(out["run_ids"].values())), 0)
+        return out
+
+    @app.post("/data/upload")
+    def post_data_upload(req: UploadRequest) -> dict[str, Any]:
+        """Run an uploaded CSV through the schema-driven cleaner in a temp dir. Never touches data/processed or schema.yaml."""
+        try:
+            return ingest_upload(req.kind, req.filename, req.content, req.mapping)
+        except ScenarioError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     @app.post("/simulate/pair")
     def post_simulate_pair(req: SimulatePairRequest) -> dict[str, Any]:
-        base = simulate_replay(scenario="baseline_greedy", seed=req.seed, overrides=req.overrides)
-        opt = simulate_replay(scenario="optimised", seed=req.seed, overrides=req.overrides)
+        _, seed, ov = _clean("optimised", req.seed, req.overrides)
+        base = _simulate("baseline_greedy", seed, ov)
+        opt = _simulate("optimised", seed, ov)
         out: dict[str, Any] = {
             "seed": req.seed,
             "backend": opt["meta"].get("backend", "unknown"),
