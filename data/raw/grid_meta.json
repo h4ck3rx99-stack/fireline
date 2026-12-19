@@ -1,0 +1,15 @@
+{
+  "center": [
+    11.42,
+    76.64
+  ],
+  "crs": "EPSG:32643",
+  "west": 675724.1525035846,
+  "north": 1266126.7996901737,
+  "cell_m": 100.0,
+  "n": 64,
+  "dem": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N11_00_E076_00_DEM/Copernicus_DSM_COG_10_N11_00_E076_00_DEM.tif",
+  "worldcover": "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N09E075_Map.tif",
+  "weather": "open-meteo archive",
+  "firms": "manual, see README_DATA.md"
+}
