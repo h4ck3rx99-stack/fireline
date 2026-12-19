@@ -25,13 +25,14 @@ python -m fireline.adaption.dataset collect
 
 ## Adaptive Data runs and credits
 
-- Earlier toy run `0d2f20dd-f780-4ff6-b2a7-1ce0c8d593d1` (run ID `dataset-0d2f20dd-f780-4ff6-b2a7-1ce0c8d593d1-1797688128466`) remains `running`, 0/1,200 rows. No evaluation scores or final charge have been reported. Its 12-credit estimate remains in `log.txt` and the run is preserved in manifest history for future collection.
-- Real-run dataset `58846a6c-491d-4e1f-9b13-dcd612cff6ad` was estimated at 17 credits, below the 100-credit limit, then launched as run `dataset-58846a6c-491d-4e1f-9b13-dcd612cff6ad-1797693074522`. The estimate is logged twice: standalone and launch-time. The first poll reported `running`, 0/1,632 rows; no final charge or before/after scores are available yet. Use `python -m fireline.adaption.dataset collect` to refresh the Data Quality endpoint.
-- The actual amount is logged only when Adaption reports it; no charge is inferred from the estimate.
+- Earlier toy run `0d2f20dd-f780-4ff6-b2a7-1ce0c8d593d1` (run ID `dataset-0d2f20dd-f780-4ff6-b2a7-1ce0c8d593d1-1797688128466`) reports `running`, 1,000/1,200 rows (83%). Its evaluation endpoint reports score 9.0 to 9.3, grade A to A (3.3% improvement). Its status/evaluation APIs expose no consumed-credit field.
+- Real-run dataset `58846a6c-491d-4e1f-9b13-dcd612cff6ad` was estimated at 17 credits, below the 100-credit limit, then launched as run `dataset-58846a6c-491d-4e1f-9b13-dcd612cff6ad-1797693074522`. The estimate is logged twice: standalone and launch-time. Latest status is `running`, 0/1,632 rows; evaluation is not ready and no consumed-credit field is exposed.
+- The SDK has no general billing/usage resource. Dataset status/evaluation contain no charge amount; response retrieval for the logged response IDs returned 404. The API's document-preprocessing credit endpoint rejects these CSV datasets. Do not treat the estimates as charges.
+- Four Responses API usage records total 0.0027865 rate-calculated credits. `log.txt` has one additional 0.00016006 inference spend without a matching usage record, and an older note records two unpriced Qwen probes. The log therefore reports known-only credits and an unknown exact remaining balance from the 1,250-credit budget.
 
 ## Verification and known gaps
 
 - `pytest -q fireline/adaption fireline/copilot`: 16 passed, including the offline guard and shared situation summary tests.
 - Smoke runs passed for the dataset builder, quality endpoint, client, commander, and copilot router. Dataset smoke uses a short real optimizer run and makes no API calls.
-- Full suite under `FIRELINE_OFFLINE=1`: 107 passed, 2 skipped, 4 failed. The failures are in model tests: the current worktree has no `data/processed` FIRMS artifacts, leaving the loaded wide training labels at zero. Those tests and artifacts are outside this worker's owned folders.
-- Both Adaptive Data jobs are still pending and have no quality scores yet. Offline copilot responses remain available while Adaption is unavailable.
+- Full suite under `FIRELINE_OFFLINE=1`: 120 passed.
+- The real Adaptive Data run remains pending. Offline copilot responses remain available while Adaption is unavailable.
