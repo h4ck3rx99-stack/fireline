@@ -22,6 +22,10 @@ RESPONSE_CREDIT_RATES = {
 }
 
 
+def _offline() -> bool:
+    return os.environ.get("FIRELINE_OFFLINE") == "1"
+
+
 def response_credit_usage(model: str, usage: Any) -> float | None:
     """Price a completed inference from its reported token counts and model rate."""
     rates = RESPONSE_CREDIT_RATES.get(model)
@@ -45,6 +49,8 @@ def response_credit_usage(model: str, usage: Any) -> float | None:
 
 def load_api_key(root: Path | None = None) -> str | None:
     """Load ADAPTION_API_KEY from the process or a local .env without printing it."""
+    if _offline():
+        return None
     if os.environ.get("ADAPTION_API_KEY"):
         return os.environ["ADAPTION_API_KEY"]
     root = root or Path(__file__).resolve().parents[2]
@@ -80,6 +86,10 @@ class AdaptionGateway:
 
     def sdk_client(self, timeout_s: float | None = None) -> Any | None:
         """Return the SDK client to the Adaptive Data orchestration module."""
+        if _offline():
+            self._client_checked = True
+            self._client = None
+            return None
         if self._client_checked:
             return self._client
         self._client_checked = True

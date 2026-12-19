@@ -4,8 +4,10 @@ import numpy as np
 
 from fireline.contracts import DEFAULT_UNIT_TYPES, GridState, Unit, Weather
 from fireline.copilot.commander import (
-    IncidentCommander, _wind_from_text, build_situation_summary, template_sitrep,
+    IncidentCommander, _wind_from_text, build_situation_summary,
+    run_optimized_what_if, template_sitrep,
 )
+from fireline.eval import runner
 
 
 class OfflineGateway:
@@ -36,6 +38,8 @@ def test_summary_and_template_use_shared_contracts():
                                                     "reason": "Reach the north flank."}])
     assert summary["fire"]["burning_cells"] == 1
     assert summary["units"][0]["cooldown_steps"] == 1
+    assert summary["assignments"][0]["reason"] == "Reach the north flank."
+    assert summary["t_min"] == 30
     assert "SITREP 6/6" in template_sitrep(summary)
     assert "Reach the north flank" in template_sitrep(summary)
     assert "Warnings: none evidenced." in template_sitrep(summary)
@@ -59,3 +63,26 @@ def test_what_if_runs_local_simulator_and_reports_exact_metrics():
 def test_wind_parser_requires_speed_and_direction():
     assert _wind_from_text("NE 40 km/h") == (45.0, 40 / 3.6)
     assert _wind_from_text("north-east") is None
+
+
+def test_what_if_calls_real_optimised_runner_and_applies_wind(monkeypatch):
+    grid = tiny_grid()
+    weather = [Weather(5, 270, 22, 35) for _ in range(3)]
+    context = {"grid0": grid, "weather": weather, "seed": 7,
+               "scenario_cfg": {"n_steps": 3, "optimiser": {}},
+               "unit_types": DEFAULT_UNIT_TYPES, "fleet": {"engine": 1},
+               "high_risk": np.ones(grid.shape, dtype=bool)}
+    seen = {}
+
+    def fake_run_one(scenario, grid0, forecast, seed, sc, types, fleet, high_risk,
+                     ref_unburnt_hr=None, run_id="run"):
+        seen.update(scenario=scenario, weather=forecast, seed=seed, run_id=run_id)
+        return type("Result", (), {"metrics": {"burned_area_ha": 12.5}})(), grid0
+
+    monkeypatch.setattr(runner, "run_one", fake_run_one)
+    metrics = run_optimized_what_if({"wind_dir_deg": 45.0, "wind_speed_ms": 40 / 3.6}, context)
+    assert metrics == {"burned_area_ha": 12.5}
+    assert seen["scenario"] == "optimised"
+    assert seen["seed"] == 7
+    assert all(item.wind_dir_deg == 45.0 for item in seen["weather"])
+    assert all(item.wind_speed_ms == 40 / 3.6 for item in seen["weather"])

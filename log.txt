@@ -46,3 +46,5 @@
 2026-12-19 [LEAD] MERGED agent/ml, agent/lead, agent/adaption (log.txt union), agent/frontend -> main; full suite 110 passed.
 2026-12-19 [LEAD] Pipeline end-to-end on real data: 6m14s (ingest+train+calibrate+2x30-seed eval).
 2026-12-19 [LEAD] DECISION: FIRMS calibration (1 event, IoU 0.030->0.066) wanted p_h 0.028->0.08; NOT applied by default (pipeline --apply-calibration opt-in). physics.yaml kept ROS-tuned.
+[ADAPTION] estimate adaptive-data: 17 credits
+[ADAPTION] estimate adaptive-data: 17 credits
