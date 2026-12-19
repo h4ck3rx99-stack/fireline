@@ -11,15 +11,14 @@ const ASSETS_DIR = path.join(DIST_DIR, "assets");
 const ENTRY_ORDER = [
   "format.js",
   "api.js",
-  "state.js",
-  "gridRenderer.js",
-  "charts.js",
-  "screens/liveReplay.js",
-  "screens/sideBySide.js",
-  "screens/results.js",
-  "screens/controls.js",
-  "screens/dataQuality.js",
-  "screens/copilotPanel.js",
+  "ui.js",
+  "map.js",
+  "copilot.js",
+  "scenario.js",
+  "live.js",
+  "compare.js",
+  "results.js",
+  "quality.js",
   "main.js",
 ];
 
