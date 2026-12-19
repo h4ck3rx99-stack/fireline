@@ -32,6 +32,39 @@ it contains any detection, and 15 events are a small sample. Both simulator vari
 use the same seed and initial conditions per event. Rerun the table after a dataset
 refresh with `python -m fireline.sim.validate`.
 
+## Leave-one-event-out parameter calibration (`calibrate_loeo.py`)
+
+The deterministic coordinate search uses cumulative mean IoU over the other 14
+events in each fold, then scores the held-out event. The all-15 fit is also in
+`runs/calibration_loeo.json`, along with exact per-fold parameters and pooled
+confusion counts. The current dataset has 15 usable events. The no-wind/no-slope
+baseline uses the current `p_h` with `c1=c2=a=0`. Run it with
+`python -m fireline.sim.calibrate_loeo --passes 2`; it never writes `physics.yaml`.
+
+| Evaluation | Cumulative mean IoU | Cumulative pooled IoU / P / R | New-only mean IoU | New-only pooled IoU / P / R |
+|---|---:|---:|---:|---:|
+| Current `physics.yaml` | 0.265 | 0.134 / 0.139 / 0.778 | 0.083 | 0.030 / 0.031 / 0.412 |
+| No wind / no slope | 0.268 | 0.128 / 0.130 / 0.889 | 0.060 | 0.042 / 0.043 / 0.706 |
+| LOEO held-out candidate | 0.601 | 0.571 / 0.875 / 0.622 | 0.000 | 0.000 / 0.000 / 0.000 |
+
+The candidate clears the numeric cumulative gate (+0.335 absolute and above the
+no-wind/no-slope baseline), but is **NOT APPLIED**. All held-out `new_only` IoUs
+are zero: the fit has effectively learned to preserve the seed blocks without
+predicting fire growth. The all-15 fitted parameters are `p_h=0.012, c1=0.25,
+c2=1.15, a=0.06`.
+
+| Fold parameter pattern | Count |
+|---|---:|
+| `p_h=0.012, c1=0.25, c2=1.15, a=0.06` | 14 |
+| `p_h=0.012, c1=0.40, c2=0.95, a=0.03` (held out `2026-04-16_2026-04-17_015`) | 1 |
+
+Fold stability: `p_h` was 0.012 in all 15 folds; `c1` was 0.25 in 14 and 0.40
+in one; `c2` was 1.15 in 14 and 0.95 in one; `a` was 0.06 in 14 and 0.03 in
+one. Testing with the candidate produced **6 failures** (four ROS-target failures
+and two tests that lock the current YAML defaults). With the original YAML restored,
+`python -m pytest -q` passes (**122 passed**). The shipped parameters remain
+`0.028 / 0.62 / 0.85 / 0.06`.
+
 Branch `agent/physics`. Commits: `231f3a5` (engine + yaml + tests), `144987a` (fast neighbour
 shifts), `5462db9` (calibration), `274b98c` (hook tolerance), `f1d9d0b` (lazy exports + HANDOFF),
 plus the ROS-tuning commit.
