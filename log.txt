@@ -99,3 +99,6 @@
 [ADAPTION] spent copilot-inference: 0.0001673 credits
 [ADAPTION] spent copilot-inference: 0.00016152 credits
 2026-12-20 [LEAD] Human: twist waits for 'run twist' (save files to data/raw_twist only). Fake twist moved to data/raw_twist_fake. New round: adaption offline commander (<=600 credits approved), optimiser v2 (Claude Sonnet, merge only if 30-seed table improves), physics assimilation + real-event replay, ML arrival map, design scenario builder.
+[ADAPTION] estimate adaptive-data-real-1632-round2: unavailable (ConflictError)
+[ADAPTION] estimate autoscientist-gemma3-4b-training-round2: unavailable (UnprocessableEntityError)
+[ADAPTION] upload-only real-optimiser-1632-r2: 9a2d09fe-561c-4d6a-af84-6a8beab0baf2 (raw mode; pending at initial poll; no adapt launched)

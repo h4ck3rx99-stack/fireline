@@ -37,7 +37,11 @@ def create_router(commander: IncidentCommander,
     @router.get("/copilot/sitrep")
     def get_sitrep() -> dict[str, str]:
         try:
-            return {"sitrep": commander.sitrep(current_situation())}
+            summary = current_situation()
+            with_source = getattr(commander, "sitrep_with_source", None)
+            if callable(with_source):
+                return with_source(summary)
+            return {"sitrep": commander.sitrep(summary), "source": "template"}
         except Exception as exc:
             raise HTTPException(status_code=503, detail="Situation summary unavailable") from exc
 
@@ -50,8 +54,10 @@ def create_router(commander: IncidentCommander,
             summary = current_situation()
             run_scenario = (lambda overrides: run_optimized_what_if(
                 overrides, simulation_context_provider())) if simulation_context_provider else None
-            return commander.ask(question, summary, run_scenario,
-                                 metrics_provider() if metrics_provider else None)
+            result = commander.ask(question, summary, run_scenario,
+                                   metrics_provider() if metrics_provider else None)
+            result.setdefault("source", "template")
+            return result
         except Exception as exc:
             raise HTTPException(status_code=503, detail="Copilot request unavailable") from exc
 
