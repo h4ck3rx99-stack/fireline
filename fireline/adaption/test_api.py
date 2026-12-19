@@ -12,6 +12,8 @@ def test_quality_route_exposes_adaptation_results(tmp_path):
     (run_dir / "adaption_dataset.json").write_text(json.dumps({
         "status": "succeeded", "source": "testworld_proxy", "source_rows": 1200,
         "evaluation_status": "succeeded", "actual_credits_spent": 12.0,
+        "progress": {"percent": 100, "processed_rows": 1200, "total_rows": 1200},
+        "estimated_credits": 12.0,
         "quality": {"score_before": 4.0, "score_after": 7.5,
                     "grade_before": "C", "grade_after": "A",
                     "improvement_percent": 87.5},
@@ -20,5 +22,7 @@ def test_quality_route_exposes_adaptation_results(tmp_path):
     assert quality["score_before"] == 4.0
     assert quality["score_after"] == 7.5
     assert quality["actual_credits_spent"] == 12.0
+    assert quality["progress"]["percent"] == 100
+    assert quality["estimated_credits"] == 12.0
     router = create_router(tmp_path)
     assert any(route.path == "/adaption/quality" for route in router.routes)

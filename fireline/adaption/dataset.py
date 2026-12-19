@@ -203,9 +203,18 @@ def collect_results() -> dict[str, Any]:
     gateway = AdaptionGateway(ROOT)
     dataset_id = info.get("dataset_id") or info["source_dataset_id"]
     status = gateway.get_dataset_status(dataset_id)
+    progress = getattr(status, "progress", None)
+    progress_value = None
+    if progress is not None:
+        progress_value = ({name: progress.get(name)
+                           for name in ("percent", "processed_rows", "total_rows")}
+                          if isinstance(progress, dict) else
+                          {name: getattr(progress, name, None)
+                           for name in ("percent", "processed_rows", "total_rows")})
     result: dict[str, Any] = {"dataset_id": dataset_id,
                               "status": getattr(status, "status", "unknown"),
-                              "row_count": getattr(status, "row_count", None)}
+                              "row_count": getattr(status, "row_count", None),
+                              "progress": progress_value}
     if result["status"] in {"succeeded", "completed"}:
         evaluation = gateway.get_dataset_evaluation(dataset_id)
         quality = getattr(evaluation, "quality", None)

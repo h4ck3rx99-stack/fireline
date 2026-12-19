@@ -34,13 +34,13 @@ app.include_router(create_copilot_router(commander, context_provider,
 ## Adaptive Data run and credits
 
 - Uploaded 1,200 synthetic rows from 25 seeded `testworld` proxy runs. No raw fire dataset was uploaded. The source labels explicitly identify the toy replay and placeholder policy.
-- Adaptive Data run `dataset-0d2f20dd-f780-4ff6-b2a7-1ce0c8d593d1-1797688128466` was launched after a 12-credit estimate. The last poll reported `running` with 1,200 rows; run `wait` or `collect` to get evaluation scores.
+- Adaptive Data run `dataset-0d2f20dd-f780-4ff6-b2a7-1ce0c8d593d1-1797688128466` was launched after a 12-credit estimate. The last poll reported `running`, 0% progress (0/1,200 rows); run `wait` or `collect` to get evaluation scores.
 - The SDK's documented status model omits final consumed credits. The client also checks unmodeled raw status fields and logs a final amount if the service returns one. At the last poll, no actual-charge field was available; the 12-credit estimate is recorded in `log.txt` twice (standalone estimate and launch-time re-estimate).
 - Responses API calls do not offer `estimate=True`. Their token counts are logged in `runs/adaption_usage.json`, with credits derived from Adaption's published model token rates. Two early Qwen probes occurred before usage persistence was fixed; `log.txt` records that their exact usage is unavailable.
 
 ## Verification and gaps
 
-- `uv run --no-project --offline --with pytest --with numpy --with pandas --with fastapi python -m pytest -q`: 22 passed.
+- `uv run --no-project --offline --with pytest --with numpy --with pandas --with fastapi python -m pytest -q`: 22 passed. The command was rerun after adding the progress fields to the quality response.
 - Local `__main__` smoke runs passed for the client, dataset builder, quality endpoint, commander, and copilot routes.
 - The current generated examples are only a bootstrap. Regenerate them from production physics and optimiser runs when those modules are available, then estimate a new adaptation before launch.
 - AutoScientist/LoRA distillation remains the optional stretch goal. It needs its own estimate and must stay below the brief's 500-credit training cap.

@@ -21,6 +21,8 @@ def read_quality(root: Path | None = None) -> dict[str, Any]:
     return {"status": data.get("status", "uploaded"),
             "source": data.get("source", "unknown"),
             "row_count": data.get("source_rows"),
+            "progress": data.get("progress"),
+            "estimated_credits": data.get("estimated_credits"),
             "evaluation_status": data.get("evaluation_status"),
             "actual_credits_spent": data.get("actual_credits_spent"),
             "score_before": quality.get("score_before"),
