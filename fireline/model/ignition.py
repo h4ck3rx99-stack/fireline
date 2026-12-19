@@ -62,9 +62,10 @@ def _matrix(df: pd.DataFrame, cols: tuple[str, ...]) -> np.ndarray:
 
 def spatial_folds(df: pd.DataFrame, block: int, n_splits: int, seed: int) -> list[tuple[np.ndarray, np.ndarray]]:
     """KFold over 8x8-km blocks (80x80 wide cells), never random cell splits."""
-    row = df["row"].to_numpy(dtype=int)
-    col = df["col"].to_numpy(dtype=int)
-    ids = np.array([f"{r // block}:{c // block}" for r, c in zip(row, col)])
+    row = df["row"].to_numpy(dtype=np.int64)
+    col = df["col"].to_numpy(dtype=np.int64)
+    n_col_blocks = int(col.max() // block) + 1 if len(col) else 1
+    ids = (row // block) * n_col_blocks + (col // block)  # integer block id, ~1 M rows
     uniq = np.unique(ids)
     rng = np.random.default_rng(seed)
     rng.shuffle(uniq)

@@ -15,6 +15,7 @@ model-internal canonical DAILY_* names defined below.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -37,7 +38,9 @@ DAILY_COLUMNS: tuple[str, ...] = (DAILY_DATE,) + DAILY_FEATURES + (DAILY_TARGET,
 PROCESSED = Path("data/processed")
 WIDE_FEATURES_CSV = PROCESSED / "wide_features.csv"
 FIRES_CSV = PROCESSED / "fires.csv"
+WEATHER_10MIN_CSV = PROCESSED / "weather_10min.csv"
 DAILY_CSV = PROCESSED / "daily_weather.csv"
+WIDE_TERRAIN_NPZ = Path("data/raw/wide/wide_terrain.npz")
 
 
 @dataclass
@@ -88,14 +91,18 @@ def _labels_from_wide_fires(df: pd.DataFrame, fires: pd.DataFrame, buffer_cells:
 
 # ---------------------------------------------------------------- fires
 def load_fires(seed: int = 0, *, grid: GridState | None = None) -> tuple[pd.DataFrame, str]:
-    """Canonical FIRMS table. Real processed fires.csv wins; testworld otherwise."""
+    """Canonical FIRMS table (plus the data agent's `wide_row`/`wide_col` extras).
+
+    The wide indices are required to label cells of the wide raster; they are
+    canonical outputs of fireline.data and are allowed extra columns here.
+    """
     if FIRES_CSV.exists():
         try:
             df = pd.read_csv(FIRES_CSV)
             missing = [c for c in FIRE_COLUMNS if c not in df.columns]
             if not missing:
                 df["time_utc"] = pd.to_datetime(df["time_utc"], utc=True, errors="coerce")
-                return df[list(FIRE_COLUMNS)], f"processed:{FIRES_CSV}"
+                return df, f"processed:{FIRES_CSV}"
         except Exception:  # pragma: no cover - defensive against half-written files
             pass
     try:
@@ -103,7 +110,7 @@ def load_fires(seed: int = 0, *, grid: GridState | None = None) -> tuple[pd.Data
 
         df = real_load_fires(PROCESSED)
         if isinstance(df, pd.DataFrame) and set(FIRE_COLUMNS).issubset(df.columns):
-            return df[list(FIRE_COLUMNS)], "fireline.data.ingest"
+            return df, "fireline.data.ingest"
     except Exception:
         pass
     from fireline.testworld import make_fires, make_grid
@@ -113,20 +120,30 @@ def load_fires(seed: int = 0, *, grid: GridState | None = None) -> tuple[pd.Data
 
 
 # ---------------------------------------------------------------- spatial features
+@lru_cache(maxsize=2)
 def load_training_features(seed: int = 0) -> FeatureBundle:
-    """Wide-box feature table with a binary `label`; real data first, testworld fallback."""
+    """Wide-box feature table with a binary `label`; real data first, testworld fallback.
+
+    The real table is built from the ~1 M-cell wide raster by
+    ``fireline.data.features.load_wide_features``. The supervised label is rebuilt
+    here from ALL cleaned FIRMS detections using their wide indices and the 375 m
+    footprint (4 x 100 m cells); the data agent's own exact-cell label is ignored
+    so the buffering rule is owned by the model, not by the data loader.
+    """
+    fires, fsource = load_fires(seed)
     df: pd.DataFrame | None = None
     source = ""
     note = ""
 
+    wide_fires = fires if {"wide_row", "wide_col"}.issubset(fires.columns) else None
     try:
         from fireline.data.features import load_wide_features  # type: ignore
 
-        candidate = load_wide_features()
+        candidate = load_wide_features(fires=wide_fires, wide_path=WIDE_TERRAIN_NPZ)
         if isinstance(candidate, pd.DataFrame) and set(FEATURE_COLUMNS).issubset(candidate.columns):
             df = candidate
             source = "wide:fireline.data.features"
-    except Exception as exc:  # module may not exist yet
+    except Exception as exc:  # module/file may not exist yet
         note = f"load_wide_features unavailable ({type(exc).__name__})"
 
     if df is None and WIDE_FEATURES_CSV.exists():
@@ -138,13 +155,14 @@ def load_training_features(seed: int = 0) -> FeatureBundle:
         except Exception:
             pass
 
-    fires: pd.DataFrame | None = None
     if df is not None:
         df = _ensure_features(df)
-        if "label" not in df.columns:
-            fires, _ = load_fires(seed)
-            df["label"] = _labels_from_wide_fires(df, fires).to_numpy()
+        if wide_fires is not None:
+            df["label"] = _labels_from_wide_fires(df, wide_fires).to_numpy(dtype=np.int8)
+        elif "label" not in df.columns or int(df["label"].sum()) == 0:
+            df["label"] = _labels_from_wide_fires(df, fires).to_numpy(dtype=np.int8)
         df["label"] = df["label"].astype(np.int8).clip(0, 1)
+        note = (note + f" | fires={len(fires)} ({fsource})").strip(" |")
     else:
         from fireline.testworld import make_features, make_fires, make_grid
 
@@ -200,8 +218,62 @@ def _vpd(temp_c: np.ndarray, rh_pct: np.ndarray) -> np.ndarray:
     return np.clip(es * (1.0 - np.asarray(rh_pct) / 100.0), 0.0, 10.0)
 
 
+def _days_since_rain(rain_mm: np.ndarray, threshold: float = 0.1) -> np.ndarray:
+    out = np.empty(len(rain_mm), dtype=np.float32)
+    count = 0
+    for i, r in enumerate(rain_mm):
+        count = 0 if r >= threshold else count + 1
+        out[i] = count
+    return out
+
+
+def build_daily_table_from_weather(
+    weather_csv: str | Path = WEATHER_10MIN_CSV,
+    fires: pd.DataFrame | None = None,
+) -> pd.DataFrame:
+    """Aggregate 10-minute weather to one row per UTC day and label FIRMS fire days.
+
+    `fire_day` = any cleaned detection in the WIDE box on that UTC day (all rows of
+    the canonical fires table are within the wide box, including out-of-grid ones).
+    Wind direction is a circular mean; rain is summed; the rest are daily means.
+    """
+    w = pd.read_csv(
+        weather_csv,
+        usecols=["time_utc", "wind_speed_ms", "temp_c", "rh_pct", "soil_moisture",
+                 "vpd_kpa", "wind_dir_deg", "rain_mm"],
+    )
+    w["date"] = pd.to_datetime(w["time_utc"], utc=True, errors="coerce").dt.normalize()
+    w = w.dropna(subset=["date"]).sort_values("date")
+    w = w[w["date"] >= pd.Timestamp("2018-01-01", tz="UTC")]
+    grouped = w.groupby("date", sort=True)
+    d = grouped.agg(
+        temp_c=("temp_c", "mean"), rh_pct=("rh_pct", "mean"),
+        vpd_kpa=("vpd_kpa", "mean"), wind_speed_ms=("wind_speed_ms", "mean"),
+        rain_mm=("rain_mm", "sum"), soil_moisture=("soil_moisture", "mean"),
+    )
+    rad = np.radians(w["wind_dir_deg"].to_numpy(dtype=float))
+    wd = pd.DataFrame({"date": w["date"].to_numpy(),
+                       "sin": np.sin(rad), "cos": np.cos(rad)}).groupby("date", sort=True).mean()
+    d["wind_dir_deg"] = (np.degrees(np.arctan2(wd["sin"], wd["cos"])) + 360.0) % 360.0
+    d["days_since_rain"] = _days_since_rain(d["rain_mm"].to_numpy(dtype=float))
+    doy = d.index.day_of_year.to_numpy()
+    d["doy_sin"] = np.sin(2 * np.pi * doy / 365.25)
+    d["doy_cos"] = np.cos(2 * np.pi * doy / 365.25)
+
+    if fires is None:
+        fires, _ = load_fires()
+    times = pd.to_datetime(fires["time_utc"], utc=True, errors="coerce")
+    fire_days = set(times.dt.strftime("%Y-%m-%d").dropna().tolist())
+    d[DAILY_TARGET] = np.array([ts.strftime("%Y-%m-%d") in fire_days for ts in d.index], dtype=np.int8)
+    out = d.reset_index(names=DAILY_DATE)
+    for c in DAILY_FEATURES + (DAILY_TARGET,):
+        out[c] = out[c].astype(np.float32 if c != DAILY_TARGET else np.int8)
+    return out[list(DAILY_COLUMNS)]
+
+
+@lru_cache(maxsize=2)
 def load_daily(seed: int = 0) -> pd.DataFrame:
-    """Daily fire-danger table. Real processed CSV wins; synthetic stand-in otherwise."""
+    """Daily fire-danger table: processed CSV, then real weather+fires, then stand-in."""
     if DAILY_CSV.exists():
         try:
             df = pd.read_csv(DAILY_CSV)
@@ -211,6 +283,11 @@ def load_daily(seed: int = 0) -> pd.DataFrame:
         except Exception:
             pass
     fires, fsource = load_fires(seed)
+    if WEATHER_10MIN_CSV.exists():
+        try:
+            return build_daily_table_from_weather(WEATHER_10MIN_CSV, fires)
+        except Exception as exc:  # pragma: no cover - malformed weather file
+            print(f"[model.loader] real daily build failed ({type(exc).__name__}); using stand-in")
     return synthesize_daily(fires, seed=seed, source=fsource)
 
 

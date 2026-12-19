@@ -11,7 +11,7 @@ from typing import Any
 
 from fireline.model.bundle import ARTIFACT_DIR, ModelBundle, save_bundle
 from fireline.model.ignition import train_ignition
-from fireline.model.loader import load_daily, load_training_features
+from fireline.model.loader import DAILY_TARGET, load_daily, load_training_features
 from fireline.model.report import REPORT_DIR, write_report
 from fireline.model.temporal import DAILY_FEATURES, train_temporal
 
@@ -34,8 +34,13 @@ def train(*, seed: int = 0, out_dir: Path = ARTIFACT_DIR,
     )
     path = save_bundle(bundle, out_dir)
 
+    ign_report = {**ign.metrics,
+                  "positives": ign.neg_ratio_log.get("positives", 0),
+                  "negatives": ign.neg_ratio_log.get("negatives", 0),
+                  "neg_per_pos_trained": ign.neg_per_pos or 0.0}
+    tmp_report = {**tmp.metrics, "fire_days": int(daily[DAILY_TARGET].sum())}
     paths = write_report(
-        ign.metrics, tmp.metrics, ign.importance, ign.feature_cols,
+        ign_report, tmp_report, ign.importance, ign.feature_cols,
         tmp.importance, DAILY_FEATURES,
         {**bundle.meta, "artifact": str(path)}, out_dir=report_dir,
         calibration_curve=ign.calibration_curve,
