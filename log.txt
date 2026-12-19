@@ -21,3 +21,7 @@
 2026-12-19 [LEAD] DECISION: physics too fast (~2400 ha/12h at 2 m/s). Sent physics back to tune to ROS targets (no-wind 0.1-0.2 km/h, 5 m/s head 0.6-1.2 km/h, 12h 150-800 ha) pending FIRMS calibration. Physics merge on hold.
 2026-12-19 [DATA] DONE: 3 commits, 18 tests pass (lead-verified). Wide terrain 892x1097 @100 m (3,902 DEM voids filled), weather 2018-01-01..2026-12-19, FIRMS 13,718 raw -> 8,542 after cross-sat dedup (5,176 removed) -> 7,463 after low-conf (1,075) + non-veg (4); 145 in sim grid.
 2026-12-19 [LEAD] MERGED agent/data -> main; full suite 18 passed; real ingest OK.
+2026-12-19 [LEAD] Merged main into agent/ml; ML sent to train on real wide-box FIRMS + build daily table.
+2026-12-19 [LEAD] BUG: real grid fuel_moisture = soil moisture median 0.373 -> fires die. Sent data back: Simard EMC from T/RH (dry-season Feb-Apr afternoon default, /30% extinction).
+2026-12-19 [DATA] DONE fix: fuel_moisture = Simard EMC/30%, dry-season Feb-Apr 12-16 IST median (20.7C, 41% RH, EMC 7.8%) -> 0.23-0.28 burnable; 19 tests pass (lead-verified).
+2026-12-19 [LEAD] MERGED agent/data (fuel moisture fix) -> main; full suite green.
