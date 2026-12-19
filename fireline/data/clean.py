@@ -122,6 +122,58 @@ def _apply_schema_transforms(frame: pd.DataFrame, transforms: dict[str, str], ta
     return result, log
 
 
+def _mode_or_nan(values: pd.Series) -> float:
+    present = values.dropna()
+    if present.empty:
+        return np.nan
+    modes = present.mode()
+    return float(modes.min())
+
+
+def _fill_nearest_grid_values(grid: pd.DataFrame, column: str,
+                              targets: np.ndarray, idw: bool = False) -> int:
+    """Fill grid cells from nearest valid row/column neighbours, optionally IDW."""
+    values = pd.to_numeric(grid[column], errors="coerce").to_numpy(dtype=np.float64).copy()
+    missing = ~np.isfinite(values)
+    if not missing.any():
+        return 0
+    valid_indices = np.flatnonzero(~missing)
+    if not len(valid_indices):
+        return 0
+    from sklearn.neighbors import KDTree
+    coordinates = targets.astype(np.float64)
+    tree = KDTree(coordinates[valid_indices])
+    query_coordinates = coordinates[missing]
+    if idw:
+        k = min(8, len(valid_indices))
+        distances, neighbours = tree.query(query_coordinates, k=k)
+        neighbour_values = values[valid_indices[neighbours]]
+        exact = distances[:, 0] <= 1e-12
+        weights = 1.0 / np.maximum(distances, 1e-12) ** 2
+        estimates = (weights * neighbour_values).sum(axis=1) / weights.sum(axis=1)
+        estimates[exact] = neighbour_values[exact, 0]
+    else:
+        neighbours = tree.query(query_coordinates, k=1, return_distance=False).ravel()
+        estimates = values[valid_indices[neighbours]]
+    values[missing] = estimates
+    grid[column] = values
+    return int(missing.sum())
+
+
+def _fit_grid_coordinates(grid: pd.DataFrame, targets: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Fit a plane from row/column to geographic coordinates for missing cells."""
+    lat_values = pd.to_numeric(grid["lat"], errors="coerce").to_numpy(dtype=np.float64)
+    lon_values = pd.to_numeric(grid["lon"], errors="coerce").to_numpy(dtype=np.float64)
+    valid = np.isfinite(lat_values) & np.isfinite(lon_values)
+    if valid.sum() < 3:
+        raise ValueError("terrain needs at least three valid lat/lon cells to infer grid geometry")
+    design = np.column_stack((np.ones(int(valid.sum())), targets[valid]))
+    lat_fit, *_ = np.linalg.lstsq(design, lat_values[valid], rcond=None)
+    lon_fit, *_ = np.linalg.lstsq(design, lon_values[valid], rcond=None)
+    full_design = np.column_stack((np.ones(len(targets)), targets))
+    return full_design @ lat_fit, full_design @ lon_fit
+
+
 def clean_terrain(raw_dir: str | Path, schema_path: str | Path | None = None,
                   report_path: str | Path = "runs/cleaning_report.json") -> pd.DataFrame:
     schema = read_schema(schema_path)
@@ -149,9 +201,9 @@ def clean_terrain(raw_dir: str | Path, schema_path: str | Path | None = None,
         fraction_raw = [c for c in raw.columns if prefix and c.startswith(prefix)]
         fraction_names = fraction_raw.copy()
         frame = pd.concat([frame, raw[fraction_raw].reset_index(drop=True)], axis=1)
-    before = len(frame)
+    raw_rows = len(frame)
     frame = frame.drop_duplicates().reset_index(drop=True)
-    exact_duplicates = before - len(frame)
+    exact_duplicates = raw_rows - len(frame)
     for col in ("row", "col", "lat", "lon", "elevation_m", "landcover_class", *fraction_names):
         frame[col] = pd.to_numeric(frame[col], errors="coerce")
     transforms = spec.get("transforms", {})
@@ -167,46 +219,71 @@ def clean_terrain(raw_dir: str | Path, schema_path: str | Path | None = None,
         if (frame[col] % 1 != 0).any():
             raise ValueError(f"terrain {col} values must be integers; configure round_to_integer in schema")
         frame[col] = frame[col].astype(int)
-    cell_duplicates = int(frame.duplicated(["row", "col"], keep="first").sum())
-    frame = frame.drop_duplicates(["row", "col"], keep="first").reset_index(drop=True)
+
+    aggregations = {column: (_mode_or_nan if column == "landcover_class" else "mean")
+                    for column in frame.columns if column not in {"row", "col"}}
+    cell_count_before_aggregation = len(frame)
+    frame = frame.groupby(["row", "col"], as_index=False, sort=True).agg(aggregations)
+    cell_duplicates = cell_count_before_aggregation - len(frame)
+
+    expected_index = pd.MultiIndex.from_product((range(GRID_N), range(GRID_N)), names=("row", "col"))
+    current_index = pd.MultiIndex.from_frame(frame[["row", "col"]])
+    missing_index = expected_index.difference(current_index)
+    missing_cells = len(missing_index)
+    missing_fraction = missing_cells / float(GRID_N * GRID_N)
+    if missing_fraction > 0.30:
+        raise ValueError(f"terrain is missing {missing_fraction:.1%} of grid cells; maximum repairable is 30%")
+    frame = frame.set_index(["row", "col"]).reindex(expected_index).reset_index()
+    grid_targets = frame[["row", "col"]].to_numpy(dtype=np.float64)
+
     report = _report_read(report_path)
     report["terrain_cleaning"] = {"raw_rows": len(raw), "exact_duplicates_removed": exact_duplicates,
                                   "missing_by_column_before": missing_before,
                                   "invalid_row_col_rows_removed": invalid_index_rows,
                                   "duplicate_cell_rows_removed": cell_duplicates,
+                                  "duplicate_rows_removed": exact_duplicates + cell_duplicates,
+                                  "missing_grid_cells_before_imputation": missing_cells,
+                                  "missing_grid_fraction_before_imputation": missing_fraction,
                                   "rows_after": len(frame)}
-    spatial_fills = {}
     spatial_cols = ["lat", "lon", "elevation_m", "landcover_class", *fraction_names]
-    coords = frame[["row", "col"]].to_numpy(dtype=np.float64)
-    for col in spatial_cols:
-        missing = frame[col].isna().to_numpy()
-        fill_count = int(missing.sum())
-        spatial_fills[col] = fill_count
-        if fill_count:
-            valid = frame[col].notna().to_numpy()
-            if not valid.any():
-                default = 80 if col == "landcover_class" else (0.0 if col in fraction_names else np.nan)
-                if np.isfinite(default):
-                    frame.loc[missing, col] = default
-            else:
-                from sklearn.neighbors import KDTree
-                nearest = KDTree(coords[valid]).query(coords[missing], k=1, return_distance=False).ravel()
-                frame.loc[missing, col] = frame.loc[valid, col].to_numpy()[nearest]
+    missing_by_field = {column: int(frame[column].isna().sum()) for column in spatial_cols}
+    missing_pct_by_field = {column: count / float(GRID_N * GRID_N)
+                            for column, count in missing_by_field.items()}
+    too_sparse = {column: pct for column, pct in missing_pct_by_field.items() if pct > 0.30}
+    if too_sparse:
+        field, pct = max(too_sparse.items(), key=lambda item: item[1])
+        raise ValueError(f"terrain field {field!r} is missing {pct:.1%} of grid cells; maximum repairable is 30%")
+
+    coordinate_missing = frame["lat"].isna() | frame["lon"].isna()
+    if coordinate_missing.any():
+        fitted_lat, fitted_lon = _fit_grid_coordinates(frame, grid_targets)
+        frame.loc[frame["lat"].isna(), "lat"] = fitted_lat[frame["lat"].isna().to_numpy()]
+        frame.loc[frame["lon"].isna(), "lon"] = fitted_lon[frame["lon"].isna().to_numpy()]
+
+    imputed_by_field = {column: missing_by_field[column] for column in spatial_cols}
+    if missing_by_field["elevation_m"]:
+        _fill_nearest_grid_values(frame, "elevation_m", grid_targets, idw=True)
+    for column in ("landcover_class", *fraction_names):
+        if missing_by_field[column]:
+            _fill_nearest_grid_values(frame, column, grid_targets)
     if frame["elevation_m"].isna().any():
-        frame["elevation_m"] = frame["elevation_m"].fillna(0.0)
-    if frame["lat"].isna().any():
-        frame["lat"] = frame["lat"].fillna(0.0)
-    if frame["lon"].isna().any():
-        frame["lon"] = frame["lon"].fillna(0.0)
+        raise ValueError("terrain elevation cannot be imputed: no valid elevation neighbours")
     if frame["landcover_class"].isna().any():
-        frame["landcover_class"] = frame["landcover_class"].fillna(80)
+        raise ValueError("terrain landcover_class cannot be imputed: no valid class neighbours")
+    if frame[["lat", "lon"]].isna().any().any():
+        raise ValueError("terrain lat/lon cannot be imputed from available grid geometry")
     frame["landcover_class"] = frame["landcover_class"].astype(np.int16)
     elevation_out_of_range = int(((frame["elevation_m"] < -500) | (frame["elevation_m"] > 9000)).sum())
     fraction_out_of_range = {c: int(((frame[c] < 0) | (frame[c] > 1)).sum()) for c in fraction_names}
     for c in fraction_names:
         frame[c] = frame[c].fillna(0)
-    report["terrain_cleaning"]["spatial_cells_filled_by_column"] = spatial_fills
-    report["terrain_cleaning"]["spatial_elevation_cells_filled"] = spatial_fills["elevation_m"]
+    report["terrain_cleaning"]["cells_imputed"] = missing_cells
+    report["terrain_cleaning"]["cells_imputed_pct"] = 100.0 * missing_fraction
+    report["terrain_cleaning"]["imputed_by_field"] = imputed_by_field
+    report["terrain_cleaning"]["missing_percent_before_imputation_by_field"] = {
+        column: 100.0 * pct for column, pct in missing_pct_by_field.items()}
+    report["terrain_cleaning"]["spatial_cells_filled_by_column"] = imputed_by_field
+    report["terrain_cleaning"]["spatial_elevation_cells_filled"] = imputed_by_field["elevation_m"]
     report["terrain_cleaning"]["transforms_applied"] = transform_log
     report["terrain_cleaning"]["elevation_out_of_range_after_transform"] = elevation_out_of_range
     report["terrain_cleaning"]["fraction_out_of_range_after_transform"] = fraction_out_of_range
@@ -272,10 +349,11 @@ def clean_weather(raw_dir: str | Path, schema_path: str | Path | None = None,
         clip_counts[col] = int(((vals < lo) | (vals > hi)).sum())
         df[col] = vals.clip(lo, hi)
 
+    timestamp_duplicate_rows = int(df["time_utc"].duplicated(keep="first").sum())
     exact_before = len(df)
     df = df.drop_duplicates().reset_index(drop=True)
     exact_duplicates = exact_before - len(df)
-    time_dupes = int(df["time_utc"].duplicated(keep=False).sum())
+    time_dupes = timestamp_duplicate_rows
     # Circular mean for direction prevents a 359/1-degree pair averaging to 180.
     radians = np.radians(df["wind_dir_deg"].to_numpy(dtype=np.float64))
     df["_wind_sin"], df["_wind_cos"] = np.sin(radians), np.cos(radians)
