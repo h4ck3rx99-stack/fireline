@@ -54,3 +54,4 @@
 [ADAPTION] spent copilot-inference: 0.00016006 credits
 2026-12-19 [LEAD] MERGED agent/frontend -> main (110 pass, 1 fail: copilot test goes live because client reads .env). Sent adaption: FIRELINE_OFFLINE=1 switch + offline-by-default tests. ML tests fail without data/processed (fresh clone) - to fix.
 2026-12-19 [ADAPTION] estimate adaptive-data (real optimiser runs): 17 credits (<=100, no approval needed)
+2026-12-19 [LEAD] MERGED agent/physics (spread validation: 15 events @400 m, IoU sim 0.27 / no wind-slope 0.27 / persistence 0.65; recall sim 0.80) and agent/ml (new features: cell-month CV AUC LGBM 0.869 vs LR 0.822 -> LGBM served; part of gain is seasonality). Suite 118 pass, 1 known copilot fail. Follow-ups: physics new-only scoring, ml fresh-clone tests.
