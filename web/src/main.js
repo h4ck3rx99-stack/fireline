@@ -1,6 +1,7 @@
 import { api } from "./api.js";
 import { escapeHtml } from "./format.js";
 import { renderControlsScreen } from "./screens/controls.js";
+import { bindCopilotDrawer, renderCopilotDrawer } from "./screens/copilotPanel.js";
 import { renderDataQualityScreen } from "./screens/dataQuality.js";
 import { renderLiveReplayScreen, syncLiveReplayDom, updateLiveCanvasOnly } from "./screens/liveReplay.js";
 import { renderResultsScreen } from "./screens/results.js";
@@ -230,8 +231,14 @@ const actions = {
   },
   async loadInitialPair() {
     const runs = store.data.runs;
-    const baseRun = runs.find((r) => r.run_id === "testworld__baseline_greedy") || runs.find((r) => r.scenario === "baseline_greedy");
-    const optRun = runs.find((r) => r.run_id === "testworld__optimised") || runs.find((r) => r.scenario === "optimised");
+    const baseRun =
+      runs.find((r) => r.run_id === "real__baseline_greedy") ||
+      runs.find((r) => r.run_id === "testworld__baseline_greedy") ||
+      runs.find((r) => r.scenario === "baseline_greedy");
+    const optRun =
+      runs.find((r) => r.run_id === "real__optimised") ||
+      runs.find((r) => r.run_id === "testworld__optimised") ||
+      runs.find((r) => r.scenario === "optimised");
     if (baseRun && optRun && baseRun.seed === optRun.seed) {
       try {
         const [b, o] = await Promise.all([api.getReplay(baseRun.run_id), api.getReplay(optRun.run_id)]);
@@ -271,11 +278,14 @@ const actions = {
   },
 
   // Results
-  async loadResults() {
+  async loadResults(run = null) {
+    const targetRun = run || store.data.resultsRun || "real";
+    store.data.resultsRun = targetRun;
     store.data.resultsLoading = true;
     render();
     try {
-      store.data.results = await api.getResults();
+      store.data.results = await api.getResults(targetRun);
+      if (store.data.results?.run) store.data.resultsRun = store.data.results.run;
     } catch (err) {
       store.data.error = `Failed to load results: ${err.message}`;
     } finally {
@@ -346,12 +356,17 @@ const actions = {
     }
   },
 
-  // Data quality
+  // Data quality + Adaptive Data
   async loadCleaningReport() {
     store.data.cleaningLoading = true;
     render();
     try {
-      store.data.cleaningReport = await api.getCleaningReport();
+      const [cr, aq] = await Promise.all([
+        api.getCleaningReport(),
+        api.getAdaptionQuality().catch(() => ({ status: "unavailable" })),
+      ]);
+      store.data.cleaningReport = cr;
+      store.data.adaptionQuality = aq;
     } catch (err) {
       store.data.error = `Failed to load cleaning report: ${err.message}`;
     } finally {
@@ -363,6 +378,62 @@ const actions = {
     store.data.cleaningLocalOverride = obj;
     store.data.error = null;
     render();
+  },
+
+  // Copilot side panel
+  toggleCopilot(force) {
+    store.data.copilotOpen = typeof force === "boolean" ? force : !store.data.copilotOpen;
+    if (store.data.copilotOpen && !store.data.copilotSitrep && !store.data.copilotSitrepLoading) {
+      actions.fetchSitrep();
+      return;
+    }
+    render();
+  },
+  async syncCopilotContext() {
+    if (!store.data.activeRunId) return;
+    try {
+      await api.setCopilotContext(store.data.activeRunId, store.data.frameIdx);
+    } catch {
+      // non-fatal
+    }
+  },
+  async fetchSitrep() {
+    store.data.copilotSitrepLoading = true;
+    render();
+    try {
+      await actions.syncCopilotContext();
+      const res = await api.getSitrep();
+      store.data.copilotSitrep = res.sitrep || "";
+    } catch (err) {
+      store.data.copilotSitrep = `SITREP unavailable: ${err.message}`;
+    } finally {
+      store.data.copilotSitrepLoading = false;
+      render();
+    }
+  },
+  async askCopilot(question) {
+    store.data.copilotMessages.push({ role: "user", text: question });
+    store.data.copilotDraft = "";
+    store.data.copilotAsking = true;
+    render();
+    try {
+      await actions.syncCopilotContext();
+      const res = await api.askCopilot(question);
+      store.data.copilotMessages.push({
+        role: "assistant",
+        text: res.answer || "No response.",
+        scenario_metrics: res.scenario_metrics || null,
+        current_metrics: res.current_metrics || null,
+      });
+    } catch (err) {
+      store.data.copilotMessages.push({
+        role: "assistant",
+        text: `Copilot request failed: ${err.message}`,
+      });
+    } finally {
+      store.data.copilotAsking = false;
+      render();
+    }
   },
 };
 
@@ -391,6 +462,7 @@ function renderHeader() {
       </nav>
 
       <div class="topbar-status">
+        <button class="btn btn-sm ${s.copilotOpen ? "btn-active" : ""}" id="btn-toggle-copilot">Copilot</button>
         <span class="status-pill">
           <span class="dot ${s.apiOnline ? "ok" : "warn"}"></span>
           ${s.apiOnline ? "Offline Local API" : "API Unavailable"}
@@ -414,12 +486,15 @@ function render() {
       ` : ""}
       <div id="screen-root"></div>
     </main>
+    ${renderCopilotDrawer(s)}
   `;
 
   appRoot.querySelectorAll(".nav-tab").forEach((btn) => {
     btn.addEventListener("click", () => actions.setTab(btn.dataset.tab));
   });
+  appRoot.querySelector("#btn-toggle-copilot")?.addEventListener("click", () => actions.toggleCopilot());
   appRoot.querySelector("#btn-dismiss-err")?.addEventListener("click", () => actions.setError(null));
+  bindCopilotDrawer(appRoot, s, actions);
 
   const screenRoot = appRoot.querySelector("#screen-root");
   if (s.tab === "live") renderLiveReplayScreen(screenRoot, s, actions);
@@ -437,6 +512,8 @@ async function bootstrap() {
     store.data.apiOnline = true;
     await actions.refreshRuns();
     const preferred =
+      store.data.runs.find((r) => r.run_id === "real__optimised") ||
+      store.data.runs.find((r) => r.run_id === "real") ||
       store.data.runs.find((r) => r.run_id === "testworld__optimised") ||
       store.data.runs.find((r) => r.run_id === "testworld") ||
       store.data.runs[0];

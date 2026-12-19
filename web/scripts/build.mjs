@@ -19,6 +19,7 @@ const ENTRY_ORDER = [
   "screens/results.js",
   "screens/controls.js",
   "screens/dataQuality.js",
+  "screens/copilotPanel.js",
   "main.js",
 ];
 

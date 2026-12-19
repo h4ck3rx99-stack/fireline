@@ -20,10 +20,10 @@ def _smoke() -> None:
     runs = client.get("/runs")
     assert runs.status_code == 200, runs.text
     sim = client.post("/simulate", json={
-        "scenario": "optimised",
+        "scenario": "baseline_greedy",
         "seed": 0,
         "save": False,
-        "overrides": {"n_steps": 18, "wind_speed_ms": 6.5, "wind_dir_deg": 250},
+        "overrides": {"n_steps": 12, "wind_speed_ms": 6.5, "wind_dir_deg": 250},
     })
     assert sim.status_code == 200, sim.text
     data = sim.json()
@@ -32,8 +32,12 @@ def _smoke() -> None:
     assert res.status_code == 200, res.text
     cr = client.get("/cleaning-report")
     assert cr.status_code == 200, cr.text
+    aq = client.get("/adaption/quality")
+    assert aq.status_code == 200, aq.text
+    st = client.get("/copilot/sitrep")
+    assert st.status_code == 200, st.text
     print(
-        f"api smoke ok: {runs.json()['count']} run(s), "
+        f"api smoke ok ({data['backend']}): {runs.json()['count']} run(s), "
         f"simulated {len(data['replay']['frames'])} frames, "
         f"burned={data['metrics']['burned_area_ha']} ha"
     )

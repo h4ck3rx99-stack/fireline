@@ -28,6 +28,7 @@ const INITIAL_STATE = {
 
   // Results
   results: null,
+  resultsRun: "real",
   resultsLoading: false,
 
   // Controls
@@ -35,15 +36,15 @@ const INITIAL_STATE = {
     scenario: "optimised",
     seed: 0,
     n_steps: 72,
-    wind_speed_ms: 5.5,
+    wind_speed_ms: 6.0,
     wind_dir_deg: 270,
     temp_c: 24,
-    rh_pct: 35,
+    rh_pct: 30,
     enable_shift: true,
-    shift_at_step: 36,
+    shift_at_step: 24,
     shift_dir_deg: 45,
-    shift_speed_ms: 7.5,
-    ignitions: [[28, 30]],
+    shift_speed_ms: 9.0,
+    ignitions: [],
     unit_counts: {
       ground_crew: 2,
       engine: 2,
@@ -54,11 +55,20 @@ const INITIAL_STATE = {
   simRunning: false,
   simMessage: null,
 
-  // Data quality
+  // Data quality + Adaptive Data
   cleaningReport: null,
+  adaptionQuality: null,
   cleaningLoading: false,
   cleaningLocalOverride: null,
   showRawJson: false,
+
+  // Copilot side panel
+  copilotOpen: false,
+  copilotSitrep: null,
+  copilotSitrepLoading: false,
+  copilotAsking: false,
+  copilotMessages: [],
+  copilotDraft: "",
 
   // Global notice / errors
   error: null,
