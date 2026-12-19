@@ -1,10 +1,4 @@
-"""Spatial ignition model: LightGBM + spatial block CV + isotonic calibration.
-
-The positive class is a cell with >=1 cleaned FIRMS detection (375 m footprint).
-Negatives may be subsampled; the logged ratio is stored on the bundle. All model
-features are canonical FEATURE_COLUMNS except the spatial indices (row, col),
-which are used ONLY for spatial blocking.
-"""
+"""Spatial ignition estimators and spatial block validation."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -36,7 +30,7 @@ BASELINE_FEATURES: tuple[str, ...] = (
 
 @dataclass
 class IgnitionBundle:
-    booster: lgb.Booster
+    booster: lgb.Booster | None
     feature_cols: tuple[str, ...] = FEATURE_COLS
     calibrator: IsotonicRegression | None = None
     neg_per_pos: float | None = None
@@ -45,9 +39,17 @@ class IgnitionBundle:
     metrics: dict[str, float] = field(default_factory=dict)
     calibration_curve: list[dict[str, float]] = field(default_factory=list)
     importance: dict[str, list[float]] = field(default_factory=dict)
+    model_type: str = "lightgbm"
+    logistic_model: Any | None = None
 
     def raw_proba(self, X: np.ndarray | pd.DataFrame) -> np.ndarray:
         arr = np.asarray(X, dtype=np.float32) if not isinstance(X, pd.DataFrame) else X[list(self.feature_cols)].to_numpy(np.float32)
+        if self.model_type == "logistic":
+            if self.logistic_model is None:
+                raise ValueError("logistic model artifact is missing")
+            return self.logistic_model.predict_proba(arr)[:, 1].astype(np.float64)
+        if self.booster is None:
+            raise ValueError("LightGBM booster is missing")
         return self.booster.predict(arr).astype(np.float64)
 
     def predict_proba(self, X: np.ndarray | pd.DataFrame) -> np.ndarray:
