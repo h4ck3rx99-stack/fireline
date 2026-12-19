@@ -72,8 +72,12 @@ months; their prevalence is 0.000160847.
 Inference matches the 64x64 grid cells to the wide raster by lat/lon and derives
 the new WorldCover and history features locally. A timestamp selects the month
 and label year. Without a timestamp, the fallback uses the year after the latest
-FIRMS record and April for the month. The climatology scaling remains
-`sigmoid(logit(p) + log(clip(danger / mean_daily_danger, 0.2, 5)))`.
+FIRMS record and April for the month. Wide-raster enrichment is applied for
+every bundle, including older bundles whose feature names already exist in the
+base grid frame; this keeps distance-to-water aligned to the source raster rather
+than a clipped 64x64 window. The climatology scaling remains
+`sigmoid(logit(p) + log(clip(danger / mean_daily_danger, 0.2, 5)))`; it preserves
+probabilities below 1e-4 instead of flooring them and flattening rare-cell risk.
 
 On 2026-04-16 at 08:00Z, the newly trained model produced a 64x64 grid ignition
 mean of 0.002523 (min 0.000647, max 0.003988); the lower mean follows from the
@@ -81,6 +85,10 @@ new monthly cell-event target and is not floored to the former pooled-label
 range. The spatial mean is below the former 0.01 threshold, while remaining
 finite and below 0.6. The daily danger model remains time-blocked: ROC-AUC 0.8593,
 PR-AUC 0.8015, Brier 0.1369, prevalence 0.3438 over 3,275 days.
+`ignition_prob` is a calibrated cell-month probability, not a per-timestep
+ignition rate. On this grid its absolute values are small (mean 0.002523,
+range 0.000647–0.003988 for the run above); preserve them for simulation and use
+a burnable-cell relative color stretch in the UI to make spatial contrast visible.
 
 ## FIRMS spread check
 
