@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 
 from fireline.contracts import Weather
-from fireline.data.clean import clean_terrain, clean_weather, load_fires
+from fireline.data.clean import _report_update, clean_terrain, clean_weather, load_fires
 from fireline.data.features import build_features
 from fireline.data.grid import load_weather, load_world, resample_weather
 
@@ -20,7 +20,8 @@ def ingest(raw_dir: str | Path = "data/raw", out_dir: str | Path = "data/process
     out.mkdir(parents=True, exist_ok=True)
     terrain = clean_terrain(raw, schema_path, report_path)
     weather_hourly = clean_weather(raw, schema_path, report_path)
-    grid = load_world(raw, schema_path, report_path=report_path)
+    grid = load_world(raw, schema_path)
+    _report_update(report_path, "fuel_moisture", grid.meta["fuel_moisture_source"])
     wide_npz = raw / "wide" / "wide_terrain.npz"
     fires = load_fires(raw, schema_path, terrain, wide_npz, report_path)
     weather_10min = resample_weather(weather_hourly)

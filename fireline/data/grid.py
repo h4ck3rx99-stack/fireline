@@ -1,7 +1,6 @@
 """Build canonical GridState and 10-minute weather using offline NumPy/pandas."""
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Sequence
 
@@ -89,8 +88,10 @@ def _moisture_conditions(weather: pd.DataFrame, at_utc: str | None) -> dict:
 
 def load_world(raw_dir: str | Path, schema_path: str | Path | None = None,
                at_utc: str | None = None,
-               report_path: str | Path = "runs/cleaning_report.json") -> GridState:
-    terrain = clean_terrain(raw_dir, schema_path, report_path)
+               report_path: str | Path | None = None) -> GridState:
+    # Kept as a compatibility parameter; simulation reads never touch reports.
+    del report_path
+    terrain = clean_terrain(raw_dir, schema_path)
     schema = read_schema(schema_path)
     h = int(terrain["row"].max()) + 1
     w = int(terrain["col"].max()) + 1
@@ -116,7 +117,7 @@ def load_world(raw_dir: str | Path, schema_path: str | Path | None = None,
     density = density_table[fuel]
     burnable = fuel != FuelClass.NONE
     slope, aspect = slope_aspect(elevation)
-    weather = clean_weather(raw_dir, schema_path, report_path)
+    weather = clean_weather(raw_dir, schema_path)
     moisture_inputs = _moisture_conditions(weather, at_utc)
     base_moisture = fuel_moisture_from_weather(moisture_inputs["temp_c"],
                                                moisture_inputs["rh_pct"],
@@ -153,11 +154,6 @@ def load_world(raw_dir: str | Path, schema_path: str | Path | None = None,
                            "soil_moisture": soil_moisture_value,
                            "fuel_moisture_source": moisture_source})
     grid.validate()
-    report_file = Path(report_path)
-    report = json.loads(report_file.read_text(encoding="utf-8")) if report_file.exists() else {}
-    report["fuel_moisture"] = moisture_source
-    report_file.parent.mkdir(parents=True, exist_ok=True)
-    report_file.write_text(json.dumps(report, indent=2), encoding="utf-8")
     return grid
 
 
@@ -202,8 +198,10 @@ def resample_weather(df: pd.DataFrame, start_utc: str | None = None,
 
 def load_weather(raw_dir: str | Path, schema_path: str | Path | None = None,
                  start_utc: str | None = None, n_steps: int | None = None,
-                 report_path: str | Path = "runs/cleaning_report.json") -> list[Weather]:
-    clean = clean_weather(raw_dir, schema_path, report_path)
+                 report_path: str | Path | None = None) -> list[Weather]:
+    # Kept as a compatibility parameter; simulation reads never touch reports.
+    del report_path
+    clean = clean_weather(raw_dir, schema_path)
     ten_min = resample_weather(clean, start_utc, n_steps)
     out = []
     for i, row in ten_min.iterrows():

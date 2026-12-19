@@ -1,6 +1,8 @@
+import json
+
 import pandas as pd
 
-from fireline.data.clean import _cross_satellite_dedupe
+from fireline.data.clean import _cross_satellite_dedupe, _report_read, _report_write
 
 
 def test_cross_satellite_cluster_keeps_best_confidence_and_provenance():
@@ -17,3 +19,15 @@ def test_cross_satellite_cluster_keeps_best_confidence_and_provenance():
     cluster = result[result["source"] == "N20|N21"].iloc[0]
     assert cluster["satellite"] == "N21"
     assert cluster["confidence"] == 0.9
+
+
+def test_clean_report_helpers_tolerate_invalid_json_and_write_valid_json_atomically(tmp_path):
+    report_path = tmp_path / "cleaning_report.json"
+    assert _report_read(report_path) == {}
+    report_path.write_text('{"partial":', encoding="utf-8")
+    assert _report_read(report_path) == {}
+
+    expected = {"weather_cleaning": {"rows": 12}}
+    _report_write(report_path, expected)
+    assert json.loads(report_path.read_text(encoding="utf-8")) == expected
+    assert list(tmp_path.glob(".cleaning_report.json.*.tmp")) == []
