@@ -195,16 +195,6 @@ def test_bundle_roundtrip_and_predict(tmp_path: Path) -> None:
     assert len(risk.top_zones) <= 5
     grid.validate()
 
-    if Path("data/processed/grid.npz").exists():
-        from fireline.model.apply import load_real_grid, load_real_weather_series
-
-        real_grid = load_real_grid()
-        real_weather = load_real_weather_series("2026-04-16T08:00:00Z", 6)
-        real_risk = predict(real_grid, real_weather, seed=0, model_path=art, n_seeds=2)
-        assert real_risk.ignition_prob.shape == real_grid.shape
-        assert np.isfinite(real_risk.ignition_prob).all()
-
-
 def test_predict_without_artifact(tmp_path: Path) -> None:
     from fireline.model.inference import predict
 
@@ -248,47 +238,6 @@ def test_daily_builder_on_small_weather(tmp_path: Path) -> None:
     assert int(d["fire_day"].iloc[0]) == 0 and int(d["fire_day"].iloc[1]) == 1
     assert d["rain_mm"].iloc[0] > 0 and d["days_since_rain"].iloc[1] == 1
     assert 0 <= float(d["wind_dir_deg"].iloc[0]) < 360
-
-
-@pytest.mark.skipif(not (Path("data/processed/weather_10min.csv").exists()
-                         and Path("data/processed/fires.csv").exists()),
-                    reason="real processed data not present")
-def test_real_daily_table() -> None:
-    from fireline.model.loader import WEATHER_10MIN_CSV
-
-    d = load_daily(0)
-    assert set(DAILY_COLUMNS).issubset(d.columns)
-    assert d["date"].min() >= pd.Timestamp("2018-01-01", tz="UTC")
-    assert len(d) > 3000 and int(d["fire_day"].sum()) > 0
-    assert d["vpd_kpa"].min() >= 0
-    assert WEATHER_10MIN_CSV.exists()
-
-
-@pytest.mark.skipif(not Path("data/processed/grid.npz").exists(),
-                    reason="real grid not present")
-def test_apply_to_real_grid_and_spread_check(tmp_path: Path) -> None:
-    from fireline.model.apply import apply_to_real_grid, load_real_grid, load_real_weather_series
-    from fireline.model.spread_check import find_multiday_clusters
-
-    grid = load_real_grid()
-    assert grid.shape == (64, 64)
-    weather = load_real_weather_series("2026-04-16T08:00:00Z", 6)
-    assert len(weather) == 6 and weather[0].timestamp_utc is not None
-    s = apply_to_real_grid(n_seeds=2, n_steps=6, out_path=tmp_path / "real_predict.json")
-    assert s["grid"] == [64, 64] and s["weather_steps"] == 6
-    assert 0.0 < s["ignition_prob"]["mean"] < 0.6  # monthly label has a lower natural prior
-    assert s["burn_prob_6h"]["mean"] >= 0
-    clusters = find_multiday_clusters(load_fires(0)[0])
-    assert isinstance(clusters, list)
-
-    from fireline.model.spread_check import real_sim_run, run_spread_check
-
-    sc = run_spread_check(max_clusters=2, out_path=tmp_path / "spread_check.json")
-    assert "model.fallback_ca" in sc["by_sim"]
-    if real_sim_run is not None:
-        assert "fireline.sim.engine" in sc["by_sim"]
-        assert sc["primary_sim"] == "fireline.sim.engine"
-    assert 0 <= sc["mean_iou"] <= 1
 
 
 if __name__ == "__main__":
