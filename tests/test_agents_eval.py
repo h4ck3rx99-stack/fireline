@@ -99,3 +99,11 @@ def test_report_table(tmp_path):
     md = report.build("r", str(tmp_path))
     assert "Burned area (ha)" in md and "Paired opt" in md and "±" in md
     assert (tmp_path / "r" / "comparison.md").exists()
+
+
+def test_replay_has_arrival_layers(tmp_path):
+    R.evaluate("test", None, n_seeds=1, run="a", out_root=str(tmp_path), quiet=True)
+    rep = json.loads((tmp_path / "a" / "replay_optimised.json").read_text())
+    arr = rep["grid_static"].get("arrival")
+    assert arr is not None and "error" not in arr, arr
+    assert len(arr["p_burn_6h"]) == 64 and len(arr["arrival_min"][0]) == 64

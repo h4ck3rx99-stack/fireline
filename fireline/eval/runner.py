@@ -112,6 +112,22 @@ class _Delayed:
         return self.policy.plan(t, grid, weather, units, types)
 
 
+def _arrival_layers(grid0: GridState, weather: list[Weather], seed: int, sc: dict) -> dict | None:
+    """Optional ML arrival-time layers (fireline.model.arrival) from this seed's ignition cells."""
+    try:
+        from fireline.model.arrival import arrival_layers_json, arrival_map
+        g = tw.ignite(grid0, seed=seed, burn_steps=int(sc.get("burn_steps", 3)))
+        for k in range(1, int(sc.get("ignitions", 1))):
+            g = tw.ignite(g, seed=seed * 1000 + k, burn_steps=int(sc.get("burn_steps", 3)))
+        ys, xs = (g.state == CellState.BURNING).nonzero()
+        cells = [(int(x), int(y)) for x, y in zip(xs, ys)]
+        maps = arrival_map(grid0, weather[:36], n_runs=50, horizon_steps=36, seed=seed, ignitions=cells)
+        return {**arrival_layers_json(maps), "n_runs": 50, "horizon_min": 360,
+                "ignitions": [list(c) for c in cells]}
+    except Exception as e:  # noqa: BLE001
+        return {"error": f"{type(e).__name__}: {e}"}
+
+
 def run_one(scenario: str, grid0: GridState, weather: list[Weather], seed: int, sc: dict,
             types: dict[str, UnitType], fleet: dict[str, int], high_risk: np.ndarray,
             ref_unburnt_hr: int | None = None, run_id: str = "run") -> tuple[RunResult, GridState]:
@@ -190,6 +206,7 @@ def evaluate(world: str = "test", raw: str | None = None, n_seeds: int | None = 
     out = Path(out_root) / run
     out.mkdir(parents=True, exist_ok=True)
     rows, t0 = [], time.time()
+    arrival = None
     tag = "wind_shift" if shift else "steady"
     for seed in range(n_seeds):
         w = make_weather(sc, int(sc.get("n_steps", 72)), seed, shift, series)
@@ -203,6 +220,10 @@ def evaluate(world: str = "test", raw: str | None = None, n_seeds: int | None = 
             rows.append({"seed": seed, "scenario": scen, "weather": tag, **res.metrics})
             if seed == replay_seed:
                 rep = replay_to_json({"world": world, "weather": tag}, grid0, res)
+                if scen == "no_intervention":
+                    arrival = _arrival_layers(grid0, w, seed, sc)
+                if arrival is not None:
+                    rep["grid_static"]["arrival"] = arrival
                 rep["meta"]["high_risk_cells"] = int(high_risk.sum())
                 suffix = "" if not shift else "_wind_shift"
                 (out / f"replay_{scen}{suffix}.json").write_text(json.dumps(rep))
