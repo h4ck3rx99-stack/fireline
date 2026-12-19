@@ -149,16 +149,29 @@ def _dataset_id() -> str:
 def estimate_adaptation() -> tuple[str, float, Any]:
     dataset_id = _dataset_id()
     estimate, credits = AdaptionGateway(ROOT).estimate_dataset_adaptation(
-        dataset_id, MAPPING, {"max_rows": 1200}
+        dataset_id, MAPPING, _job_specification(dataset_id)
     )
     return dataset_id, credits, estimate
 
 
+def _job_specification(dataset_id: str) -> dict[str, Any]:
+    return {"max_rows": 1200,
+            "idempotency_key": f"fireline-adaptive-data-{dataset_id}"}
+
+
 def start_adaptation(max_credits: float = 100.0) -> dict[str, Any]:
     dataset_id = _dataset_id()
+    if DATASET_META.is_file():
+        current = json.loads(DATASET_META.read_text(encoding="utf-8"))
+        if current.get("started") and current.get("run_id"):
+            print(f"Adaptive Data run already recorded: {current['run_id']}; use wait or collect.")
+            return {"started": True, "already_started": True,
+                    "dataset_id": current.get("dataset_id", dataset_id),
+                    "run_id": current["run_id"],
+                    "estimated_credits": current.get("estimated_credits")}
     gateway = AdaptionGateway(ROOT)
     estimate, run, credits = gateway.start_dataset_adaptation(
-        dataset_id, MAPPING, {"max_rows": 1200}, max_credits=max_credits
+        dataset_id, MAPPING, _job_specification(dataset_id), max_credits=max_credits
     )
     print(f"Adaptive Data estimate: {credits:g} credits; "
           f"about {float(estimate.estimated_minutes or 0):g} minutes")

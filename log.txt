@@ -16,3 +16,4 @@
 [ADAPTION] spent copilot-inference: 3.74e-06 credits
 [ADAPTION] estimate copilot-sitrep-check: 0.0002 credits
 [ADAPTION] spent copilot-inference: 5.321e-05 credits
+[ADAPTION] note copilot-inference: 2 early Qwen probes returned incomplete before token usage was persisted; exact spend unavailable
