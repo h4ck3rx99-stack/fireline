@@ -162,4 +162,58 @@ CAL01 scored leave-one-checkpoint-out (sensor model and calibrator never see the
 | transitions.rows_loaded | 11817 |
 
 Run: `python -m fireline.blackout --raw data/raw_twist` (11.9 min, offline).
+<!-- BLACKOUT-SANITY:BEGIN -->
+### Blackout sanity checks (criteria fixed before running)
+
+Front vs wind (BLIND): bearing from the p_affected_now centroid to the p_new_affected_6 centroid vs the downwind bearing of the wind available at the cutoff; PASS if within 60 deg; WEAK if the front moves < 1 cell. x east, y north; bearings clockwise from north.
+
+| scenario | cutoff | wind m/s | downwind deg | front deg | shift cells | diff deg | result |
+|---|---|---|---|---|---|---|---|
+| BLIND01 | 18 | 8.1 | 257 | 251 | 0.54 | -5 | WEAK |
+| BLIND01 | 30 | 4.3 | 24 | 3 | 2.41 | -21 | PASS |
+| BLIND01 | 42 | 8.2 | 58 | 58 | 4.07 | +0 | PASS |
+| BLIND01 | 54 | 9.0 | 341 | 6 | 3.64 | +25 | PASS |
+| BLIND01 | 66 | 7.0 | 333 | 144 | 3.90 | +172 | FAIL |
+| BLIND02 | 18 | 7.2 | 261 | 299 | 0.55 | +37 | WEAK |
+| BLIND02 | 30 | 8.6 | 158 | 129 | 1.60 | -29 | PASS |
+| BLIND02 | 42 | 9.1 | 157 | 158 | 3.65 | +2 | PASS |
+| BLIND02 | 54 | 10.5 | 3 | 357 | 6.53 | -6 | PASS |
+| BLIND02 | 66 | 7.5 | 351 | 62 | 14.94 | +71 | FAIL |
+
++90 deg wind rotation (CAL01): every weather packet's direction +90 deg; the forecast front must rotate +90 +/- 45 deg.
+
+| cutoff | front deg | rotated front deg | rotation deg | shift cells | result |
+|---|---|---|---|---|---|
+| 18 | 244 | 346 | +102 | 2.05 / 2.31 | PASS |
+| 30 | 323 | 17 | +54 | 5.22 / 3.08 | PASS |
+| 42 | 21 | 101 | +80 | 7.15 / 5.18 | PASS |
+| 54 | 187 | 324 | +137 | 9.02 / 5.83 | FAIL |
+| 66 | 110 | 201 | +91 | 21.74 / 15.52 | PASS |
+
+Calibration p_new_affected_3 (CAL01 LOCO, burnable cells, 5 checkpoints pooled): ECE 0.0129, worst gap in bins with n >= 50 = 0.138 (PASS if <= 0.1) -> **FAIL**
+
+| bin | n | mean predicted | observed |
+|---|---|---|---|
+| 0.00-0.02 | 13046 | 0.005 | 0.014 |
+| 0.02-0.05 | 1775 | 0.044 | 0.062 |
+| 0.05-0.10 | 2062 | 0.071 | 0.080 |
+| 0.10-0.20 | 2107 | 0.143 | 0.132 |
+| 0.20-0.30 | 355 | 0.228 | 0.366 |
+| 0.30-0.40 | 35 | 0.350 | 0.171 |
+| 0.40-0.50 | 70 | 0.472 | 0.357 |
+
+Calibration p_new_affected_6 (CAL01 LOCO, burnable cells, 5 checkpoints pooled): ECE 0.0223, worst gap in bins with n >= 50 = 0.146 (PASS if <= 0.1) -> **FAIL**
+
+| bin | n | mean predicted | observed |
+|---|---|---|---|
+| 0.00-0.02 | 11516 | 0.005 | 0.023 |
+| 0.02-0.05 | 1003 | 0.039 | 0.055 |
+| 0.05-0.10 | 1622 | 0.067 | 0.092 |
+| 0.10-0.20 | 2731 | 0.139 | 0.160 |
+| 0.20-0.30 | 1537 | 0.248 | 0.217 |
+| 0.30-0.40 | 633 | 0.336 | 0.363 |
+| 0.40-0.50 | 222 | 0.440 | 0.586 |
+| 0.50-0.70 | 172 | 0.588 | 0.558 |
+| 0.70-1.00 | 14 | 0.980 | 0.214 |
+<!-- BLACKOUT-SANITY:END -->
 <!-- BLACKOUT:END -->
