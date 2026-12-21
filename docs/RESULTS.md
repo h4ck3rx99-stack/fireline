@@ -216,4 +216,33 @@ Calibration p_new_affected_6 (CAL01 LOCO, burnable cells, 5 checkpoints pooled):
 | 0.50-0.70 | 172 | 0.588 | 0.558 |
 | 0.70-1.00 | 14 | 0.980 | 0.214 |
 <!-- BLACKOUT-SANITY:END -->
+<!-- BLACKOUT-CONTAIN:BEGIN -->
+### Blackout containment (learned-kernel dynamics, 6 resources.csv units)
+
+Units dispatched at step 0 or at step 18 (first checkpoint) from their start cells; run to step 72. n = 30 posterior samples per row; no-units / greedy / optimised share identical samples and seeds. Weather after the dispatch step is unknown (hard rule): last available wind held. Mean [95% CI].
+
+| scenario | dispatch step | policy | burned ha | containment min | contained | travel km | resources |
+|---|---|---|---|---|---|---|---|
+| BLIND01 | 0 | no_intervention | 3142 [3080, 3204] | 720 [720, 720] | 0.00 | 0.0 [0.0, 0.0] | 0 |
+| BLIND01 | 0 | greedy | 2140 [1644, 2637] | 554 [448, 659] | 0.27 | 66.8 [57.4, 76.2] | 59 |
+| BLIND01 | 0 | optimised | 1878 [1294, 2462] | 459 [338, 580] | 0.40 | 137.2 [102.5, 171.9] | 41 |
+| BLIND01 | 18 | no_intervention | 2834 [2767, 2901] | 540 [540, 540] | 0.00 | 0.0 [0.0, 0.0] | 0 |
+| BLIND01 | 18 | greedy | 2788 [2698, 2877] | 540 [540, 540] | 0.00 | 64.8 [63.1, 66.5] | 65 |
+| BLIND01 | 18 | optimised | 2819 [2756, 2883] | 540 [540, 540] | 0.00 | 167.5 [163.9, 171.1] | 44 |
+| BLIND02 | 0 | no_intervention | 2737 [2680, 2795] | 720 [720, 720] | 0.00 | 0.0 [0.0, 0.0] | 0 |
+| BLIND02 | 0 | greedy | 2198 [1858, 2538] | 634 [551, 717] | 0.13 | 78.2 [70.1, 86.3] | 70 |
+| BLIND02 | 0 | optimised | 2421 [2156, 2686] | 675 [612, 739] | 0.07 | 200.8 [182.5, 219.0] | 58 |
+| BLIND02 | 18 | no_intervention | 2944 [2900, 2988] | 540 [540, 540] | 0.00 | 0.0 [0.0, 0.0] | 0 |
+| BLIND02 | 18 | greedy | 2917 [2865, 2968] | 540 [540, 540] | 0.00 | 65.0 [63.4, 66.6] | 66 |
+| BLIND02 | 18 | optimised | 2928 [2883, 2974] | 540 [540, 540] | 0.00 | 165.1 [161.3, 169.0] | 44 |
+
+Paired differences in burned ha (same samples), mean [95% CI]; negative = less burned:
+
+| scenario | dispatch step | greedy - no units | optimised - no units | optimised - greedy |
+|---|---|---|---|---|
+| BLIND01 | 0 | -1002 [-1471, -532] | -1264 [-1815, -713] | -263 [-733, +208] |
+| BLIND01 | 18 | -46 [-104, +12] | -14 [-55, +26] | +32 [-16, +79] |
+| BLIND02 | 0 | -539 [-849, -230] | -316 [-558, -75] | +223 [+12, +434] |
+| BLIND02 | 18 | -27 [-67, +13] | -16 [-54, +23] | +12 [-22, +45] |
+<!-- BLACKOUT-CONTAIN:END -->
 <!-- BLACKOUT:END -->
