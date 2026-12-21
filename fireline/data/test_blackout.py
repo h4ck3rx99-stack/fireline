@@ -11,7 +11,7 @@ from fireline.blackout.contract import LAND_COVER, available, cell_id, cell_xy
 from fireline.data.blackout import _dedupe_packets, load_blackout, wind_field
 
 
-RAW_DIR = Path(__file__).resolve().parents[3] / "fireline" / "data" / "raw_twist"
+RAW_DIR = Path(__file__).resolve().parents[2] / "data" / "raw_twist"
 
 
 @pytest.fixture(scope="session")

@@ -31,7 +31,7 @@ from fireline.model.blackout_ml import (
     sensor_loo_report,
 )
 
-RAW_REAL = Path("C:/ootyhacks/fireline/data/raw_twist")
+RAW_REAL = Path(__file__).resolve().parents[2] / "data" / "raw_twist"
 
 
 # --------------------------------------------------------------------------- fixtures
