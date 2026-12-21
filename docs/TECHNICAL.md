@@ -109,8 +109,8 @@ the later diagnostics.
 1,112 affected cells (4 seeds, 2 burn durations) against 2,060 true, and in the worst runs 84 to 92%
 of particles hold a fire that died early. It is no better than the baselines at that checkpoint
 (+30/+60 min AUC 0.53 / 0.56). We first suspected stale wind after the second wind shift; the data
-ruled that out, because the newest wind packet is 0 steps old at every cutoff. The root cause is
-still open. BLIND does not show the collapse: there are essentially no dead particles at step 54,
+ruled that out, because the newest wind packet is 0 steps old at every cutoff. See Limitations for
+the planned fix. BLIND does not show the collapse: there are essentially no dead particles at step 54,
 and expected affected area grows at every checkpoint. Its step-54 estimate does vary widely by seed
 (1,369 to 1,942 cells in BLIND01, 1,006 to 1,754 in BLIND02), so we flag it as low-confidence.
 
@@ -140,3 +140,16 @@ score table. The map is north-up.
 - Speed: 300 simulator steps on the 64 x 64 grid take about 230 ms (best of 3) on our laptop, an
   Intel Core i7-13620H. The design target is 500 ms. The test allows 3 s so slower machines pass,
   and it prints the measured time.
+
+## 4. Limitations
+
+- **Particle degeneracy on CAL01 after the second wind shift (dead-fire particles).** Planned fix:
+  particle rejuvenation, i.e. re-seed collapsed particles from cells with recent high-confidence
+  thermal detections, triggered when effective sample size drops. The current filter only perturbs
+  each particle's wind and spread parameters, so it cannot bring a dead fire back. This fix is not
+  implemented or tested, and we have not established why dead-fire particles keep their weight.
+  "High confidence" would have to come from our sensor models, since quality_hint is uninformative.
+- **BLIND step 54** varies by seed, and **step 66** is edge-limited, so its front direction is
+  unverified.
+- **30/60-min calibration** still misses the 0.10 per-bin limit in some bins.
+- **Containment on the Blackout:** the optimiser has no demonstrated advantage over greedy.
