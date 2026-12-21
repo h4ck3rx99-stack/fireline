@@ -399,5 +399,65 @@ python -m fireline.sim.particle_filter                     # synthetic smoke (~0
 - Fallback wind (no `wind_fn`) is domain-mean constant, not spatial IDW; the lead should wire
   `wind_fn` for real runs.
 - Timing scales with burning-cell count and kernel call width; with a LightGBM `SpreadKernel`
-  the per-step active-pair predictions may be slower than the stub — measure on CAL01 and
+  the per-step active-pair predictions may be slower than the stub - measure on CAL01 and
   consider raising the number of samples per kernel call or lowering `n_particles` if needed.
+
+## Round 2 — grid-level learned-kernel dynamics for containment (`kernel_step`, `kernel_run`)
+
+### What works
+- `kernel_step(grid, weather, rng, kernel, *, burn_mean_steps=6.0, kernel_mult=1.0) -> GridState`
+  in `fireline/sim/particle_filter.py` is a drop-in for `fireline.sim.engine.step` semantics:
+  returns a new `GridState` and leaves the input untouched. States follow the contract:
+  0 unburnt, 1 burning, 2 burnt, 3 suppressed/firebreak (never ignites and never spreads).
+  `burn_steps_left` counts down for burning cells; cells that expire become `BURNT`; new
+  ignitions get a lognormal duration around `burn_mean_steps` (cv=0.25), while externally lit
+  burning cells with `burn_steps_left <= 0` are assigned a fresh duration before spreading.
+  Direct attack (which sets burning -> burnt, clock 0) stays burnt. `grid.wetness` in [0, 1]
+  multiplies ignition probability by `(1 - wetness)` (`wetness=1` blocks ignition), and
+  `kernel_mult` scales kernel probability.
+- Spread uses the same features/conventions as the particle filter: target `fuel_density` and
+  `fuel_moisture`, signed source->target slope `degrees(atan((elev_t - elev_s)/dist))` (100 /
+  141.42 m), and `wind_toward_target_ms` from `weather.wind_dir_deg` (meteorological FROM;
+  blowing-TO vector `(-sin(from), -cos(from))` in east/north), with 8-neighbour combination
+  `p_any = 1 - prod(1 - p_k)` via log-survival accumulation. `kernel` is any object exposing
+  `p_ignite(fuel_density, moisture, slope_deg, wind_toward_target_ms, distance_m)` such as the
+  fitted `fireline.model.blackout_ml.SpreadKernel`.
+- `kernel_run(grid, weather_list, n_steps, seed, kernel, hooks=None, **kw) -> list[int8 states]`
+  mirrors `fireline.sim.engine.run`: returns `n_steps + 1` state frames, repeats the last
+  weather entry if the series is shorter, and runs hooks BEFORE spread each step with
+  `(t, grid, weather)` (in-place or returned grid both accepted). Verified with the real
+  `fireline.agents.units.UnitController` hook (direct attack at t=0 prevents spread, event and
+  resource totals recorded).
+- No changes to `fireline/blackout/*`, `fireline/agents/*`, or the contract; the lead's
+  containment code can switch its forward loop to `kernel_run(..., kernel=SpreadKernel)`.
+
+### How to run
+```bash
+python -m pytest -q fireline/sim/test_particle_filter.py   # 13 passed (~4.3 s)
+python -m fireline.sim.particle_filter                     # PF + kernel_run smoke (~0.3 s)
+```
+New round-2 tests cover: deterministic, pure `kernel_step`; firebreak line stops spread;
+`wetness` slows spread (`0.85` cuts affected > half) and `wetness=1` blocks all ignition;
+west wind pushes east; `kernel_run` hooks (incl. `UnitController` direct attack); statistical
+consistency with `ParticleFilter.forecast` on the same start state.
+
+### Numbers / timing
+- Consistency test (`speed=6 m/s FROM 270`, `burn_mean_steps=6`, `burn_cv=0`, horizon 6):
+  400 independent `kernel_run` seeds give mean affected **9.09** vs `ParticleFilter.forecast`
+  expectation **9.07** (**0.2%** relative difference; test tolerance 6%).
+- `kernel_step` on the 64x64 synthetic StubKernel grid: roughly **0.3-0.5 ms/step** depending on
+  active burning-cell count (300 six-step runs ~0.6 s on this machine). Spread gathers active
+  source->target pairs across all 8 neighbours and makes one kernel call per step.
+
+### Known gaps / notes
+- `kernel_step` uses the synthetic-stub timing above; real `SpreadKernel` cost (poly2 + isotonic
+  path) should be measured in containment. No spotting/rain wetness decay is applied inside
+  `kernel_step` (same scope as the learned-kernel forecast; wetness decay is unit-hook driven and
+  rain only enters through the caller's `fuel_moisture`, as in the filter).
+- Per-new-ignition burn durations in `kernel_step` are independent per cell, whereas each
+  particle filter particle shares one burn duration; with `burn_cv=0` they match exactly, and
+  with default cv=0.25 the mean affected stays consistent (tested). Parameter `burn_mean_steps`
+  defaults to 6.0 here vs 8.0 in `ParticleFilter`; keep them aligned when integrating with the
+  lead's chosen CAL01 value.
+- `kernel_step` does not mutate the caller's `GridState`; hooks in `kernel_run` still receive the
+  live grid and may mutate it in place (matching `engine.run`).

@@ -14,7 +14,7 @@ from fireline.blackout.contract import (
     Terrain,
     WindField,
 )
-from fireline.sim.particle_filter import ParticleFilter
+from fireline.sim.particle_filter import ParticleFilter, kernel_run, kernel_step
 
 
 # --------------------------------------------------------------------- stubs
@@ -342,6 +342,186 @@ def test_burn_duration_parameter_shifts_burning_vs_affected():
     burning_s = float(np.mean(post_s.states == BURNING))
     burning_l = float(np.mean(post_l.states == BURNING))
     assert burning_l > burning_s
+
+
+# ------------------------------------------------------- kernel_step / kernel_run
+def make_grid(terrain: Terrain, ignition_xy=(31, 31), wetness: float = 0.0):
+    """GridState matching the particle-filter initial state (ignition BURNING)."""
+    from fireline.contracts import CellState, FuelClass, GridState
+
+    n = int(N)
+    z = np.zeros((n, n), dtype=np.float32)
+    state = np.zeros((n, n), dtype=np.int8)
+    bsl = np.zeros((n, n), dtype=np.int16)
+    if ignition_xy is not None:
+        x, y = ignition_xy
+        state[int(y), int(x)] = CellState.BURNING
+    wet = np.full((n, n), float(wetness), dtype=np.float32)
+    return GridState(
+        elevation_m=terrain.elevation_m.astype(np.float32).copy(),
+        slope_deg=terrain.slope_deg.astype(np.float32).copy(),
+        aspect_deg=terrain.aspect_deg.astype(np.float32).copy(),
+        fuel_density=terrain.fuel_density.astype(np.float32).copy(),
+        fuel_moisture=terrain.fuel_moisture.astype(np.float32).copy(),
+        burnable=terrain.burnable.astype(bool).copy(),
+        state=state,
+        ignition_prob=z.copy(),
+        fuel_class=np.where(terrain.burnable, FuelClass.GRASS, FuelClass.NONE).astype(np.int8),
+        burn_steps_left=bsl,
+        wetness=wet,
+    )
+
+
+def make_weather(speed: float = 6.0, from_deg: float = 270.0):
+    from fireline.contracts import Weather
+    return Weather(wind_speed_ms=speed, wind_dir_deg=from_deg, temp_c=25.0, rh_pct=40.0)
+
+
+def test_kernel_step_deterministic_and_pure():
+    from fireline.contracts import CellState
+
+    terrain = make_terrain(10)
+    grid = make_grid(terrain)
+    w = make_weather(6.0, 270.0)
+    state0 = grid.state.copy()
+    bsl0 = grid.burn_steps_left.copy()
+
+    out1 = kernel_step(grid, w, np.random.default_rng(123), StubKernel(), burn_mean_steps=6.0)
+    out2 = kernel_step(grid, w, np.random.default_rng(123), StubKernel(), burn_mean_steps=6.0)
+    assert np.array_equal(out1.state, out2.state)
+    assert np.array_equal(out1.burn_steps_left, out2.burn_steps_left)
+    assert np.array_equal(grid.state, state0), "kernel_step must not mutate its input grid"
+    assert np.array_equal(grid.burn_steps_left, bsl0)
+    assert np.isin(out1.state, list(CellState)).all()
+
+    run_a = kernel_run(grid, [w], 10, seed=7, kernel=StubKernel(), burn_mean_steps=6.0)
+    run_b = kernel_run(grid, [w], 10, seed=7, kernel=StubKernel(), burn_mean_steps=6.0)
+    assert len(run_a) == 11
+    assert np.array_equal(run_a[0], state0)
+    for a, b in zip(run_a, run_b):
+        assert np.array_equal(a, b)
+        assert a.dtype == np.int8
+
+
+def test_kernel_firebreak_line_stops_spread():
+    from fireline.contracts import CellState
+
+    terrain = make_terrain(11)
+    grid = make_grid(terrain)
+    line_x = 35
+    grid.state[:, line_x] = CellState.SUPPRESSED
+    w = make_weather(8.0, 270.0)
+    states = kernel_run(grid, [w], 30, seed=0, kernel=StubKernel(), burn_mean_steps=6.0)
+    final = states[-1]
+    assert np.all(final[:, line_x] == CellState.SUPPRESSED)
+    east = final[:, line_x + 1:]
+    assert not np.isin(east, (CellState.BURNING, CellState.BURNT)).any(), (
+        "fire must not cross or ignite cells east of a suppressed firebreak line"
+    )
+    # The fire reached the line from the west (test is not vacuous).
+    assert np.isin(final[:, line_x - 1], (CellState.BURNING, CellState.BURNT)).any()
+
+
+def test_kernel_wetness_slows_and_blocks_ignition():
+    terrain = make_terrain(12)
+    grid_dry = make_grid(terrain)
+    grid_wet = make_grid(terrain, wetness=0.85)
+    grid_block = make_grid(terrain, wetness=1.0)
+    w = make_weather(6.0, 270.0)
+
+    dry_counts, wet_counts = [], []
+    for seed in range(20):
+        dry = kernel_run(grid_dry, [w], 10, seed=seed, kernel=StubKernel(), burn_mean_steps=6.0)[-1]
+        wet = kernel_run(grid_wet, [w], 10, seed=seed, kernel=StubKernel(), burn_mean_steps=6.0)[-1]
+        dry_counts.append(int(np.isin(dry, (BURNING, BURNT)).sum()))
+        wet_counts.append(int(np.isin(wet, (BURNING, BURNT)).sum()))
+    assert np.mean(wet_counts) < 0.5 * np.mean(dry_counts)
+
+    blocked = kernel_run(grid_block, [w], 10, seed=0, kernel=StubKernel(), burn_mean_steps=6.0)[-1]
+    # wetness=1 multiplies ignition by 0: only the initial ignition cell is affected.
+    assert int(np.isin(blocked, (BURNING, BURNT)).sum()) == 1
+    assert blocked[31, 31] == BURNT
+
+
+def test_kernel_west_wind_pushes_east():
+    terrain = make_terrain(13)
+    grid = make_grid(terrain)
+    w = make_weather(8.0, 270.0)  # FROM west -> blows TO east
+    dxs, dys = [], []
+    for seed in range(40):
+        final = kernel_run(grid, [w], 8, seed=seed, kernel=StubKernel(), burn_mean_steps=6.0)[-1]
+        yy, xx = np.nonzero(np.isin(final, (BURNING, BURNT)))
+        dxs.append(float(np.mean(xx - 31)))
+        dys.append(float(np.mean(yy - 31)))
+    assert float(np.mean(dxs)) > 0.8, f"west wind should push east, mean dx={np.mean(dxs)}"
+    assert abs(float(np.mean(dys))) < 0.8, f"symmetric north/south, mean dy={np.mean(dys)}"
+
+
+def test_kernel_run_hooks_before_spread_and_unit_direct_attack():
+    from fireline.agents.units import UnitController
+    from fireline.contracts import (
+        Action, ActionKind, CellState, DEFAULT_UNIT_TYPES, Unit,
+    )
+
+    terrain = make_terrain(14)
+    grid = make_grid(terrain)
+    w = make_weather(6.0, 270.0)
+
+    # A hook that direct-attacks the ignition cell at t=0 runs BEFORE spread:
+    # nothing ever spreads and the cell becomes/stays BURNT.
+    unit = Unit(id="u1", type="ground_crew", x=31, y=31, capacity_left=2)
+    ctrl = UnitController([unit], DEFAULT_UNIT_TYPES)
+
+    class _AttackPolicy:
+        def plan(self, t, grid, weather, units, types):
+            return [Action(unit_id="u1", kind=ActionKind.DIRECT_ATTACK, target=(31, 31))]
+
+    seen_t: list[int] = []
+
+    def _spy(t, g, weather):
+        seen_t.append(t)
+        return ctrl.hook(_AttackPolicy())(t, g, weather)
+
+    states = kernel_run(
+        grid, [w], 8, seed=0, kernel=StubKernel(), burn_mean_steps=6.0, hooks=[_spy],
+    )
+    assert seen_t == list(range(8))
+    assert any(e["kind"] == ActionKind.DIRECT_ATTACK.value for e in ctrl.events)
+    assert ctrl.totals()["resources_used"] > 0.0
+    final = states[-1]
+    assert final[31, 31] == CellState.BURNT
+    assert int(np.isin(final, (CellState.BURNING, CellState.BURNT)).sum()) == 1
+
+
+def test_kernel_statistically_consistent_with_particle_filter_forecast():
+    terrain = make_terrain(15)
+    grid = make_grid(terrain)
+    speed, from_deg, burn_mean = 6.0, 270.0, 6.0
+    w = make_weather(speed, from_deg)
+
+    pf = ParticleFilter(
+        terrain, StubKernel(), StubSensor(), (31, 31),
+        n_particles=600, seed=0,
+        wind_fn=lambda step: constant_wind(step, speed, from_deg),
+        wind_jitter_deg=0.0, kernel_log_sigma=0.0,
+        burn_mean_steps=burn_mean, burn_cv=0.0, forecast_dir_jitter_deg=0.0,
+    )
+    post = pf.run(make_thermal([]), pd.DataFrame(), 0)
+    fc = pf.forecast(post, pd.DataFrame(), (3, 6), seed=0)
+    pf_mean = float((fc["p_affected_now"] + fc["p_new_affected_6"]).sum())
+
+    counts = []
+    for seed in range(400):
+        final = kernel_run(
+            grid, [w], 6, seed=seed, kernel=StubKernel(), burn_mean_steps=burn_mean,
+        )[-1]
+        counts.append(int(np.isin(final, (BURNING, BURNT)).sum()))
+    k_mean = float(np.mean(counts))
+    rel = abs(k_mean - pf_mean) / pf_mean
+    assert rel < 0.06, (
+        f"kernel_run mean affected {k_mean:.2f} differs from ParticleFilter.forecast "
+        f"{pf_mean:.2f} by {rel:.1%}"
+    )
 
 
 if __name__ == "__main__":
