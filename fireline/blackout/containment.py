@@ -67,7 +67,8 @@ class _Recording:
 def evaluate(terrain: Terrain, resources: list[Resource], post: Posterior,
              risk: np.ndarray, wind_at_cutoff: WindField, n_samples: int = 20,
              horizon: int = 36, seed: int = 0, kernel=None,
-             burn_mean_steps: float = 6.0) -> dict[str, Any]:
+             burn_mean_steps: float = 6.0,
+             policies: dict[str, Callable[[int], Any] | None] | None = None) -> dict[str, Any]:
     """kernel=None -> original engine (fireline.sim.engine); kernel=SpreadKernel -> the
     learned-kernel dynamics used by the forecast (fireline.sim.particle_filter.kernel_run)."""
     from fireline.agents.policies import GreedyPolicy, OptimisedPolicy
@@ -83,18 +84,18 @@ def evaluate(terrain: Terrain, resources: list[Resource], post: Posterior,
     picks = rng.choice(len(w), size=n_samples, p=w / w.sum())
     types = unit_types(resources)
     no_hr = np.zeros((N, N), bool)
-    rows: dict[str, list[dict[str, float]]] = {s: [] for s in SCENARIOS}
+    if policies is None:
+        policies = {"no_intervention": None,
+                    "greedy": lambda k: GreedyPolicy(),
+                    "optimised": lambda k: OptimisedPolicy(seed=seed * 1000 + k)}
+    rows: dict[str, list[dict[str, float]]] = {s: [] for s in policies}
     plans: dict[str, Any] = {}
     for k, pi in enumerate(picks):
-        for scen in SCENARIOS:
+        for scen, make in policies.items():
             g = _grid_from_particle(terrain, post.states[pi], risk)
-            units = fleet(resources) if scen != "no_intervention" else []
+            units = fleet(resources) if make is not None else []
             ctl = UnitController(units, types)
-            policy = None
-            if scen == "greedy":
-                policy = _Recording(GreedyPolicy())
-            elif scen == "optimised":
-                policy = _Recording(OptimisedPolicy(seed=seed * 1000 + k))
+            policy = _Recording(make(k)) if make is not None else None
             hooks = [ctl.hook(policy)] if policy else None
             if kernel is None:
                 states = engine.run(g, weather, horizon, seed=seed * 1000 + k, hooks=hooks)

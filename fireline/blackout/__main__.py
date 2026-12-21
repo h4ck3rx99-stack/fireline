@@ -113,8 +113,17 @@ def results_md(summary, scores, cont_all: dict, cleaning: dict, elapsed: float) 
     return "\n".join(lines)
 
 
+NESTED = ("BLACKOUT-CONTAIN", "BLACKOUT-SANITY", "BLACKOUT-V3")
+
+
 def write_results(md: str) -> None:
     text = RESULTS.read_text(encoding="utf-8") if RESULTS.exists() else ""
+    # keep nested sections written by containment_run / sanity / tune_v3 across reruns
+    for tag in NESTED:
+        a, b = f"<!-- {tag}:BEGIN -->", f"<!-- {tag}:END -->"
+        if a in text and b in text and a not in md:
+            block = a + text.split(a, 1)[1].split(b, 1)[0] + b
+            md = md.replace(MARK_B, block + "\n" + MARK_B)
     if MARK_A in text and MARK_B in text:
         pre, rest = text.split(MARK_A, 1)
         text = pre + md + rest.split(MARK_B, 1)[1]
