@@ -1,0 +1,6 @@
+Fresh clone of commit ea34ff3, clean virtual environment from requirements.txt, Windows 11,
+Python 3.11, i7-13620H, data/raw_twist/ copied in.
+$ FIRELINE_OFFLINE=1 python -m pytest -q
+264 passed, 2 skipped, 123 warnings in 143.03s (0:02:23)
+Skipped: one test needs a GPU and the optional commander model; one needs data/processed/, which
+the main pipeline creates. Without data/raw_twist/ the Blackout data tests are skipped as well.

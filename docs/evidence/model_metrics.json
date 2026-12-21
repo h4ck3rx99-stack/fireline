@@ -1,0 +1,151 @@
+{
+  "meta": {
+    "seed": 0,
+    "source": "wide:fireline.data.features",
+    "note": "cell-month labels; label years=2020..2026; month coverage={2020: 12, 2021: 12, 2022: 12, 2023: 12, 2024: 12, 2025: 12, 2026: 12}; prior history years=2018..Y-1",
+    "rows": 127757,
+    "block_size": 80,
+    "daily_rows": 3275,
+    "label_years": [
+      2020,
+      2021,
+      2022,
+      2023,
+      2024,
+      2025,
+      2026
+    ],
+    "label_unit": "cell-month",
+    "serve_model": "lightgbm",
+    "serve_feature_set": "new",
+    "serve_rule": "Serve LightGBM only if new-feature ROC-AUC and PR-AUC both exceed logistic",
+    "current_pooled_reference": {
+      "lightgbm": {
+        "roc_auc": 0.6366,
+        "pr_auc": 0.01176,
+        "brier": 0.007335,
+        "prevalence": 0.007403
+      },
+      "logistic_4_features": {
+        "roc_auc": 0.6412,
+        "pr_auc": 0.01156,
+        "brier": 0.00734,
+        "prevalence": 0.007403
+      }
+    },
+    "artifact": "runs\\model_artifacts\\bundle.pkl"
+  },
+  "models": [
+    {
+      "feature_set": "previous_pooled_reference",
+      "estimator": "lightgbm",
+      "model": "legacy_pooled_lightgbm",
+      "roc_auc": 0.6366,
+      "pr_auc": 0.01176,
+      "brier": 0.007335,
+      "prevalence": 0.007403,
+      "oof_rows": 978524
+    },
+    {
+      "feature_set": "previous_pooled_reference",
+      "estimator": "logistic",
+      "model": "legacy_pooled_logistic_4_features",
+      "roc_auc": 0.6412,
+      "pr_auc": 0.01156,
+      "brier": 0.00734,
+      "prevalence": 0.007403,
+      "oof_rows": 978524
+    },
+    {
+      "feature_set": "old",
+      "estimator": "lightgbm",
+      "model": "old_lightgbm",
+      "roc_auc": 0.6337225228095148,
+      "pr_auc": 9.876910463520579e-05,
+      "brier": 6.200545344967482e-05,
+      "prevalence": 6.201030473301772e-05,
+      "oof_rows": 127757
+    },
+    {
+      "feature_set": "old",
+      "estimator": "logistic",
+      "model": "old_logistic",
+      "roc_auc": 0.6200918170025754,
+      "pr_auc": 9.32143066543623e-05,
+      "brier": 6.20057043610659e-05,
+      "prevalence": 6.201030473301772e-05,
+      "oof_rows": 127757
+    },
+    {
+      "feature_set": "new",
+      "estimator": "lightgbm",
+      "model": "new_lightgbm",
+      "roc_auc": 0.8688868176303076,
+      "pr_auc": 0.00039137846509042673,
+      "brier": 6.19932399675138e-05,
+      "prevalence": 6.201030473301772e-05,
+      "oof_rows": 127757
+    },
+    {
+      "feature_set": "new",
+      "estimator": "logistic",
+      "model": "new_logistic",
+      "roc_auc": 0.8221514820345489,
+      "pr_auc": 0.0002596267597098455,
+      "brier": 6.199847514045129e-05,
+      "prevalence": 6.201030473301772e-05,
+      "oof_rows": 127757
+    },
+    {
+      "feature_set": "temporal",
+      "estimator": "lightgbm",
+      "model": "temporal_danger",
+      "roc_auc": 0.8592923856927496,
+      "pr_auc": 0.8015369630061319,
+      "brier": 0.13691902265402284,
+      "prevalence": 0.34381679389312975,
+      "oof_rows": 2293
+    }
+  ],
+  "spatial_ignition": {
+    "roc_auc": 0.8688868176303076,
+    "pr_auc": 0.00039137846509042673,
+    "brier": 6.19932399675138e-05,
+    "prevalence": 6.201030473301772e-05,
+    "oof_rows": 127757,
+    "serve_model": "lightgbm",
+    "serve_rule": "Serve LightGBM only if new-feature ROC-AUC and PR-AUC both exceed logistic",
+    "current_pooled_reference": {
+      "lightgbm": {
+        "roc_auc": 0.6366,
+        "pr_auc": 0.01176,
+        "brier": 0.007335,
+        "prevalence": 0.007403
+      },
+      "logistic_4_features": {
+        "roc_auc": 0.6412,
+        "pr_auc": 0.01156,
+        "brier": 0.00734,
+        "prevalence": 0.007403
+      }
+    }
+  },
+  "temporal_danger": {
+    "roc_auc": 0.8592923856927496,
+    "pr_auc": 0.8015369630061319,
+    "brier": 0.13691902265402284,
+    "oof_days": 2293,
+    "fire_day_rate": 0.34381679389312975,
+    "fire_days": 1126,
+    "mean_daily_danger": 0.34345294289100625
+  },
+  "calibration_curve": [
+    {
+      "bin_lo": 0.0,
+      "bin_hi": 0.1,
+      "mean_pred": 6.201030473301772e-05,
+      "observed": 6.201030473301772e-05,
+      "weight": 82196016.0
+    }
+  ]
+}

@@ -11,14 +11,22 @@ terrain, fuel, weather and FIRMS fire detections. Column names are mapped throug
 `fireline/config/schema.yaml`, so a renamed dataset only needs a mapping change. Units are
 normalised, duplicates removed, missing cells imputed, and every fix is counted in a cleaning report.
 
-**Ignition risk (`fireline/model`).** LightGBM vs logistic regression with time-aware validation;
-LightGBM is served (ROC-AUC 0.869 vs a month-only seasonality baseline 0.834).
+**Ignition risk (`fireline/model`).** LightGBM vs logistic regression under 4-fold
+spatial-block cross-validation (8 x 8 km blocks), with fire history taken from earlier years only.
+LightGBM is served: ROC-AUC 0.869 vs 0.822 for logistic. Most of that is seasonality: a month-only
+baseline reaches 0.834, and within February to May the model scores 0.740.
 
 **Spread (`fireline/sim`).** Alexandridis-style cellular automaton with 8 neighbours:
 `p_burn = p_h (1 + p_veg)(1 + p_den) p_w p_s f_moist`, wind and slope factors per neighbour, and
 burning lasting k steps. Rate of spread is tuned in `config/physics.yaml`. A leave-one-event-out
 calibration against FIRMS was tested and **not applied**: it learned persistence (zero new-growth
-IoU). The real-event replay compares runs with and without assimilation of satellite overpasses.
+IoU).
+
+**Real-fire checks.** On 15 real event pairs, next-day spread is weak: mean IoU 0.265 against 0.652
+for simply assuming the fire stays put. FIRMS points are sparse, so this is a coarse check. The
+real-event replay (one fire, 9 detections, 3 overpasses) raises mean IoU from 0.33 to 0.76 with
+satellite assimilation, but it is scored right after each observation is applied. That shows the
+update works; it does not measure forecast skill.
 
 **Units and optimiser (`fireline/agents`).** Ground crew, engine, dozer and air tanker, each with
 speed, capacity, cooldown and slope limits. Actions: move, wet line, firebreak, direct attack and
@@ -154,3 +162,5 @@ score table. The map is north-up.
   unverified.
 - **30/60-min calibration** still misses the 0.10 per-bin limit in some bins.
 - **Containment on the Blackout:** the optimiser has no demonstrated advantage over greedy.
+- **Main-mission results are simulated.** Real next-day spread accuracy is weak (see section 1), so
+  the burned-area savings compare policies inside our simulator; they do not predict real fires.

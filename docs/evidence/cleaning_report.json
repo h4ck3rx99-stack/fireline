@@ -1,0 +1,390 @@
+{
+  "terrain_cleaning": {
+    "raw_rows": 4096,
+    "exact_duplicates_removed": 0,
+    "missing_by_column_before": {
+      "row": 0,
+      "col": 0,
+      "lat": 0,
+      "lon": 0,
+      "elevation_m": 0,
+      "landcover_class": 0,
+      "frac_wc10": 0,
+      "frac_wc20": 0,
+      "frac_wc30": 0,
+      "frac_wc40": 0,
+      "frac_wc50": 0,
+      "frac_wc60": 0,
+      "frac_wc80": 0,
+      "frac_wc90": 0,
+      "frac_wc95": 0,
+      "frac_wc100": 0
+    },
+    "invalid_row_col_rows_removed": 0,
+    "duplicate_cell_rows_removed": 0,
+    "duplicate_rows_removed": 0,
+    "missing_grid_cells_before_imputation": 0,
+    "missing_grid_fraction_before_imputation": 0.0,
+    "rows_after": 4096,
+    "cells_imputed": 0,
+    "cells_imputed_pct": 0.0,
+    "imputed_by_field": {
+      "lat": 0,
+      "lon": 0,
+      "elevation_m": 0,
+      "landcover_class": 0,
+      "frac_wc10": 0,
+      "frac_wc20": 0,
+      "frac_wc30": 0,
+      "frac_wc40": 0,
+      "frac_wc50": 0,
+      "frac_wc60": 0,
+      "frac_wc80": 0,
+      "frac_wc90": 0,
+      "frac_wc95": 0,
+      "frac_wc100": 0
+    },
+    "missing_percent_before_imputation_by_field": {
+      "lat": 0.0,
+      "lon": 0.0,
+      "elevation_m": 0.0,
+      "landcover_class": 0.0,
+      "frac_wc10": 0.0,
+      "frac_wc20": 0.0,
+      "frac_wc30": 0.0,
+      "frac_wc40": 0.0,
+      "frac_wc50": 0.0,
+      "frac_wc60": 0.0,
+      "frac_wc80": 0.0,
+      "frac_wc90": 0.0,
+      "frac_wc95": 0.0,
+      "frac_wc100": 0.0
+    },
+    "spatial_cells_filled_by_column": {
+      "lat": 0,
+      "lon": 0,
+      "elevation_m": 0,
+      "landcover_class": 0,
+      "frac_wc10": 0,
+      "frac_wc20": 0,
+      "frac_wc30": 0,
+      "frac_wc40": 0,
+      "frac_wc50": 0,
+      "frac_wc60": 0,
+      "frac_wc80": 0,
+      "frac_wc90": 0,
+      "frac_wc95": 0,
+      "frac_wc100": 0
+    },
+    "spatial_elevation_cells_filled": 0,
+    "transforms_applied": {
+      "row": {
+        "transform": "round_to_integer",
+        "rows": 4096,
+        "values_changed": 0
+      },
+      "col": {
+        "transform": "round_to_integer",
+        "rows": 4096,
+        "values_changed": 0
+      },
+      "lat": {
+        "transform": "identity",
+        "rows": 4096,
+        "values_changed": 0
+      },
+      "lon": {
+        "transform": "identity",
+        "rows": 4096,
+        "values_changed": 0
+      },
+      "elevation_m": {
+        "transform": "clip_-500_9000",
+        "rows": 4096,
+        "values_changed": 0
+      },
+      "landcover_class": {
+        "transform": "round_to_integer",
+        "rows": 4096,
+        "values_changed": 0
+      },
+      "frac_wc10": {
+        "transform": "clip_0_1",
+        "rows": 4096,
+        "values_changed": 0
+      },
+      "frac_wc20": {
+        "transform": "clip_0_1",
+        "rows": 4096,
+        "values_changed": 0
+      },
+      "frac_wc30": {
+        "transform": "clip_0_1",
+        "rows": 4096,
+        "values_changed": 0
+      },
+      "frac_wc40": {
+        "transform": "clip_0_1",
+        "rows": 4096,
+        "values_changed": 0
+      },
+      "frac_wc50": {
+        "transform": "clip_0_1",
+        "rows": 4096,
+        "values_changed": 0
+      },
+      "frac_wc60": {
+        "transform": "clip_0_1",
+        "rows": 4096,
+        "values_changed": 0
+      },
+      "frac_wc80": {
+        "transform": "clip_0_1",
+        "rows": 4096,
+        "values_changed": 0
+      },
+      "frac_wc90": {
+        "transform": "clip_0_1",
+        "rows": 4096,
+        "values_changed": 0
+      },
+      "frac_wc95": {
+        "transform": "clip_0_1",
+        "rows": 4096,
+        "values_changed": 0
+      },
+      "frac_wc100": {
+        "transform": "clip_0_1",
+        "rows": 4096,
+        "values_changed": 0
+      }
+    },
+    "elevation_out_of_range_after_transform": 0,
+    "fraction_out_of_range_after_transform": {
+      "frac_wc10": 0,
+      "frac_wc20": 0,
+      "frac_wc30": 0,
+      "frac_wc40": 0,
+      "frac_wc50": 0,
+      "frac_wc60": 0,
+      "frac_wc80": 0,
+      "frac_wc90": 0,
+      "frac_wc95": 0,
+      "frac_wc100": 0
+    }
+  },
+  "weather_cleaning": {
+    "source_file": "weather_hourly_ooty.csv",
+    "raw_rows": 78600,
+    "bad_timestamps_removed": 0,
+    "exact_duplicate_rows_removed": 0,
+    "duplicate_timestamp_rows_collapsed": 0,
+    "timezone": {
+      "configured": "Asia/Kolkata",
+      "assumed_for_naive_values": "Asia/Kolkata",
+      "canonical": "UTC",
+      "rows_converted": 78600
+    },
+    "transforms_applied": {
+      "time": {
+        "transform": "identity",
+        "rows": 78600,
+        "values_changed": 0
+      },
+      "temp_c": {
+        "transform": "identity",
+        "rows": 78600,
+        "values_changed": 0
+      },
+      "rh_pct": {
+        "transform": "clip_0_100",
+        "rows": 78600,
+        "values_changed": 0
+      },
+      "rain_mm_hour": {
+        "transform": "nonnegative",
+        "rows": 78600,
+        "values_changed": 0
+      },
+      "wind_speed_ms": {
+        "transform": "kmh_to_ms",
+        "rows": 78600,
+        "values_changed": 78556
+      },
+      "wind_dir_deg": {
+        "transform": "wrap_360",
+        "rows": 78600,
+        "values_changed": 511
+      },
+      "wind_gust_ms": {
+        "transform": "kmh_to_ms",
+        "rows": 78600,
+        "values_changed": 78600
+      },
+      "soil_moisture": {
+        "transform": "clip_0_1",
+        "rows": 78600,
+        "values_changed": 0
+      },
+      "vpd_kpa": {
+        "transform": "nonnegative",
+        "rows": 78600,
+        "values_changed": 0
+      }
+    },
+    "unit_warnings": [],
+    "out_of_range_values_clipped": {
+      "temp_c": 0,
+      "rh_pct": 0,
+      "rain_mm_hour": 0,
+      "wind_speed_ms": 0,
+      "wind_gust_ms": 0,
+      "soil_moisture": 0,
+      "vpd_kpa": 0
+    },
+    "missing_values_before_impute": {
+      "temp_c": 0,
+      "rh_pct": 0,
+      "rain_mm_hour": 0,
+      "wind_speed_ms": 0,
+      "wind_gust_ms": 0,
+      "soil_moisture": 0,
+      "vpd_kpa": 0,
+      "wind_dir_deg": 0
+    },
+    "all_missing_cells_filled_with_default": {
+      "temp_c": 0,
+      "rh_pct": 0,
+      "rain_mm_hour": 0,
+      "wind_speed_ms": 0,
+      "wind_dir_deg": 0,
+      "wind_gust_ms": 0,
+      "soil_moisture": 0,
+      "vpd_kpa": 0
+    },
+    "rows_after": 78600,
+    "range_utc": [
+      "2017-12-31T18:30:00+00:00",
+      "2026-12-19T17:30:00+00:00"
+    ]
+  },
+  "firms_cleaning": {
+    "raw_rows_per_file": {
+      "firms\\DL_FIRE_J1V-C2_866809\\fire_archive_J1V-C2_866809.csv": 5303,
+      "firms\\DL_FIRE_J1V-C2_866809\\fire_nrt_J1V-C2_866809.csv": 17,
+      "firms\\DL_FIRE_J2V-C2_866810\\fire_archive_J2V-C2_866810.csv": 2541,
+      "firms\\DL_FIRE_J2V-C2_866810\\fire_nrt_J2V-C2_866810.csv": 14,
+      "firms\\DL_FIRE_SV-C2_866811\\fire_archive_SV-C2_866811.csv": 5839,
+      "firms\\DL_FIRE_SV-C2_866811\\fire_nrt_SV-C2_866811.csv": 4
+    },
+    "raw_rows_total": 13718,
+    "exact_duplicate_rows_removed_per_file": {
+      "firms\\DL_FIRE_J1V-C2_866809\\fire_archive_J1V-C2_866809.csv": 0,
+      "firms\\DL_FIRE_J1V-C2_866809\\fire_nrt_J1V-C2_866809.csv": 0,
+      "firms\\DL_FIRE_J2V-C2_866810\\fire_archive_J2V-C2_866810.csv": 0,
+      "firms\\DL_FIRE_J2V-C2_866810\\fire_nrt_J2V-C2_866810.csv": 0,
+      "firms\\DL_FIRE_SV-C2_866811\\fire_archive_SV-C2_866811.csv": 0,
+      "firms\\DL_FIRE_SV-C2_866811\\fire_nrt_SV-C2_866811.csv": 0
+    },
+    "parse_invalid_rows_removed": 0,
+    "rows_after_parse": 13718,
+    "exact_duplicates_removed_after_harmonization": 0,
+    "rows_after_exact_dedup": 13718,
+    "archive_preferred_over_nrt_duplicates_removed": 0,
+    "rows_after_archive_nrt_dedup": 13718,
+    "cross_satellite_duplicates_removed": 5176,
+    "rows_after_cross_satellite_dedup": 8542,
+    "low_confidence_detections_removed": 1075,
+    "nonvegetation_type_detections_removed": 4,
+    "missing_nrt_type_values_defaulted_to_vegetation": 35,
+    "missing_type_values_per_file": {
+      "firms\\DL_FIRE_J1V-C2_866809\\fire_archive_J1V-C2_866809.csv": 0,
+      "firms\\DL_FIRE_J1V-C2_866809\\fire_nrt_J1V-C2_866809.csv": 17,
+      "firms\\DL_FIRE_J2V-C2_866810\\fire_archive_J2V-C2_866810.csv": 0,
+      "firms\\DL_FIRE_J2V-C2_866810\\fire_nrt_J2V-C2_866810.csv": 14,
+      "firms\\DL_FIRE_SV-C2_866811\\fire_archive_SV-C2_866811.csv": 0,
+      "firms\\DL_FIRE_SV-C2_866811\\fire_nrt_SV-C2_866811.csv": 4
+    },
+    "transforms_applied": {
+      "lat": {
+        "transform": "identity",
+        "rows": 13718,
+        "values_changed": 0
+      },
+      "lon": {
+        "transform": "identity",
+        "rows": 13718,
+        "values_changed": 0
+      },
+      "acq_date": {
+        "transform": "identity",
+        "rows": 13718,
+        "values_changed": 0
+      },
+      "acq_time": {
+        "transform": "identity",
+        "rows": 13718,
+        "values_changed": 0
+      },
+      "satellite": {
+        "transform": "trim",
+        "rows": 13718,
+        "values_changed": 0
+      },
+      "confidence": {
+        "transform": "confidence_mapping",
+        "rows": 13718,
+        "values_changed": 13718
+      },
+      "frp": {
+        "transform": "nonnegative",
+        "rows": 13718,
+        "values_changed": 0
+      },
+      "type": {
+        "transform": "identity",
+        "rows": 13718,
+        "values_changed": 0
+      },
+      "version": {
+        "transform": "identity",
+        "rows": 13718,
+        "values_changed": 0
+      }
+    },
+    "final_rows": 7463,
+    "final_in_grid_rows": 145,
+    "final_wide_rows": 7463,
+    "columns": [
+      "time_utc",
+      "lat",
+      "lon",
+      "row",
+      "col",
+      "in_grid",
+      "confidence",
+      "frp",
+      "source",
+      "wide_row",
+      "wide_col"
+    ]
+  },
+  "fuel_moisture": {
+    "method": "Simard_1968_EMC_percent_divided_by_30_percent",
+    "selection": "median_Feb-Apr_12:00-16:00_Asia-Kolkata",
+    "timezone": "Asia/Kolkata",
+    "temp_c": 20.7,
+    "rh_pct": 41.0,
+    "rain_mm_24h": 0.0,
+    "sample_count": 3212,
+    "emc_pct": 7.768214199999999,
+    "base_fuel_moisture": 0.2589404733333333,
+    "aspect_adjustment_pct": 10.0,
+    "nonwater_grid_min": 0.23304644227027893,
+    "nonwater_grid_max": 0.28483450412750244,
+    "water_cell_count": 235,
+    "water_cells_set_to": 1.0,
+    "soil_moisture_feature_value": 0.373,
+    "soil_moisture_is_separate_feature": true
+  }
+}
