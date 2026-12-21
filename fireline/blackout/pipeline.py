@@ -139,6 +139,7 @@ def run_calibration(data: BlackoutData, kernel, cfg: Config, log=print) -> dict[
     rows: list[dict[str, Any]] = []
     calibrated_preds: dict[int, dict[str, np.ndarray]] = {}
     chosen_burn: dict[int, float] = {}
+    stage_preds: dict[int, dict[str, np.ndarray]] = {}
     for k in cuts:
         t0 = time.time()
         sensor_k = fit_sensor(data, exclude=(k,))
@@ -151,18 +152,24 @@ def run_calibration(data: BlackoutData, kernel, cfg: Config, log=print) -> dict[
         chosen_burn[k] = burn_k
         cal_k = _calibrate([raw[c] for c in others], [truths[c] for c in others], raw[k], mask)
         calibrated_preds[k] = cal_k
+        from fireline.blackout.stagecal import StageCalibrator
+        sc_k = StageCalibrator().fit([raw[c] for c in others], [truths[c] for c in others], mask)
+        stage_k = sc_k.apply(raw[k], mask)
+        stage_preds[k] = stage_k
         a_params = baselines.fit_latest_reading(data, scen, others)
         pred_a = baselines.latest_reading(available(data.thermal, scen, k), a_params,
                                           data.terrain.burnable)
         pred_b = baseline_b(data, scen, k, cfg)
-        for name, pred in (("filter_calibrated", cal_k), ("filter_raw", raw[k]),
+        for name, pred in (("filter_calibrated", cal_k), ("filter_stagecal", stage_k),
+                           ("filter_raw", raw[k]),
                            ("baseline_a_latest_reading", pred_a),
                            ("baseline_b_original_sim", pred_b)):
             for t, s in score.score_checkpoint(pred, truths[k], mask).items():
                 rows.append({"model": name, "cutoff": k, "target": t, **s})
         log(f"[blackout] CAL01 LOCO cutoff {k}: burn_mean_steps={burn_k} "
             f"({time.time() - t0:.0f}s)")
-    return {"scores": pd.DataFrame(rows), "preds": calibrated_preds, "burn": chosen_burn}
+    return {"scores": pd.DataFrame(rows), "preds": calibrated_preds, "burn": chosen_burn,
+            "stage_preds": stage_preds}
 
 
 # ----------------------------------------------------------------------------- BLIND
@@ -188,7 +195,7 @@ def run_blind(data: BlackoutData, kernel, scenario: str, cfg: Config, comp: dict
     out = {}
     for c in cutoffs_for(data, scenario):
         raw, post = filter_predict(data, scenario, c, kernel, sensor, comp["cfg"])
-        out[c] = (_calibrate(cal_raw, cal_truth, raw, mask), post)
+        out[c] = (_calibrate(cal_raw, cal_truth, raw, mask), post, raw)
         log(f"[blackout] {scenario} cutoff {c} done")
     return out
 
@@ -225,13 +232,21 @@ def run_all(raw_dir: str = "data/raw_twist", cfg: Config | None = None,
     out_dir.mkdir(parents=True, exist_ok=True)
     calib["scores"].to_csv(out_dir / "scores_CAL01_loco.csv", index=False)
     write_predictions(predictions_frame("CAL01", calib["preds"]), "CAL01", out_dir)
+    write_predictions(predictions_frame("CAL01", calib["stage_preds"]), "CAL01_stagecal", out_dir)
     blind = {}
     comp = fit_blind_components(data, kernel, cfg)
     for scen in ("BLIND01", "BLIND02"):
         blind[scen] = run_blind(data, kernel, scen, cfg, comp, log)
+        from fireline.blackout.stagecal import StageCalibrator
+        sc = StageCalibrator().fit(comp["cal_raw"], comp["cal_truth"],
+                                   data.terrain.burnable.astype(bool))
+        write_predictions(predictions_frame(scen, {
+            c: sc.apply(v[2], data.terrain.burnable.astype(bool))
+            for c, v in blind[scen].items()}).assign(scenario_id=scen), f"{scen}_stagecal", out_dir)
         write_predictions(predictions_frame(scen, {c: v[0] for c, v in blind[scen].items()}),
                           scen, out_dir)
     summary = summarise_scores(calib["scores"])
     log(summary.to_string(index=False))
     log(f"[blackout] done in {time.time() - t0:.0f}s -> {out_dir}")
-    return {"data": data, "calib": calib, "blind": blind, "summary": summary}
+    return {"data": data, "calib": calib, "blind": blind, "summary": summary,
+            "kernel": kernel, "comp": comp}

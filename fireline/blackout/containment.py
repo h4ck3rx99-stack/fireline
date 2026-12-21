@@ -66,7 +66,10 @@ class _Recording:
 
 def evaluate(terrain: Terrain, resources: list[Resource], post: Posterior,
              risk: np.ndarray, wind_at_cutoff: WindField, n_samples: int = 20,
-             horizon: int = 36, seed: int = 0) -> dict[str, Any]:
+             horizon: int = 36, seed: int = 0, kernel=None,
+             burn_mean_steps: float = 6.0) -> dict[str, Any]:
+    """kernel=None -> original engine (fireline.sim.engine); kernel=SpreadKernel -> the
+    learned-kernel dynamics used by the forecast (fireline.sim.particle_filter.kernel_run)."""
     from fireline.agents.policies import GreedyPolicy, OptimisedPolicy
     from fireline.agents.units import UnitController
     from fireline.contracts import Weather
@@ -92,13 +95,19 @@ def evaluate(terrain: Terrain, resources: list[Resource], post: Posterior,
                 policy = _Recording(GreedyPolicy())
             elif scen == "optimised":
                 policy = _Recording(OptimisedPolicy(seed=seed * 1000 + k))
-            states = engine.run(g, weather, horizon, seed=seed * 1000 + k,
-                                hooks=[ctl.hook(policy)] if policy else None)
+            hooks = [ctl.hook(policy)] if policy else None
+            if kernel is None:
+                states = engine.run(g, weather, horizon, seed=seed * 1000 + k, hooks=hooks)
+            else:
+                from fireline.sim.particle_filter import kernel_run
+                states = kernel_run(g, weather, horizon, seed * 1000 + k, kernel, hooks=hooks,
+                                    burn_mean_steps=burn_mean_steps)
             rows[scen].append(metrics(states, ctl, no_hr, None))
             if policy is not None and scen not in plans and policy.first:
                 plans[scen] = policy.first
     return {"per_sample": rows, "summary": summarise(rows), "plans": plans,
-            "n_samples": n_samples, "horizon_steps": horizon,
+            "n_samples": n_samples, "horizon_steps": horizon, "start_step": post.cutoff,
+            "dynamics": "engine" if kernel is None else "learned_kernel",
             "wind": {"speed_ms": speed, "from_deg": from_deg}}
 
 

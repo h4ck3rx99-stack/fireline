@@ -12,7 +12,7 @@ import time
 
 import numpy as np
 
-from fireline.blackout import containment, pipeline
+from fireline.blackout import containment_run, pipeline
 from fireline.blackout.contract import BURNING, BURNT, TARGETS, available
 
 RESULTS = pipeline.ROOT / "docs" / "RESULTS.md"
@@ -93,10 +93,11 @@ def results_md(summary, scores, cont_all: dict, cleaning: dict, elapsed: float) 
     for r in s.itertuples():
         lines.append(f"| {r.target} | {r.cutoff} | {r.brier:.4f} | {r.logloss:.4f} | "
                      f"{r.auc:.3f} | {r.positives} |")
-    lines += ["", "### Containment on BLIND scenarios (6 resources.csv units; posterior "
-              "samples; mean [95% CI])", "",
-              "| scenario | cutoff | policy | burned ha | containment min | travel km |",
-              "|---|---|---|---|---|---|"]
+    if cont_all:
+        lines += ["", "### Containment on BLIND scenarios (6 resources.csv units; posterior "
+                  "samples; mean [95% CI])", "",
+                  "| scenario | cutoff | policy | burned ha | containment min | travel km |",
+                  "|---|---|---|---|---|---|"]
     for scen, by_cut in cont_all.items():
         for c, v in sorted(by_cut.items()):
             for pol, m in v["summary"].items():
@@ -127,41 +128,34 @@ def main() -> None:
     ap.add_argument("--raw", default="data/raw_twist")
     ap.add_argument("--particles", type=int, default=300)
     ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--containment-samples", type=int, default=20)
-    ap.add_argument("--containment-cutoffs", default="18,42",
-                    help="comma list of cutoffs to evaluate containment at ('' to skip)")
+    ap.add_argument("--containment-samples", type=int, default=30)
+    ap.add_argument("--containment-starts", default="0,18",
+                    help="dispatch steps for containment, run to step 72 ('' to skip)")
     ap.add_argument("--no-results", action="store_true", help="don't touch docs/RESULTS.md")
     a = ap.parse_args()
     t0 = time.time()
     cfg = pipeline.Config(n_particles=a.particles, seed=a.seed)
     res = pipeline.run_all(a.raw, cfg)
     data, out = res["data"], pipeline.OUT_DIR
-    cuts = [int(c) for c in a.containment_cutoffs.split(",") if c.strip()]
-    cont_all = {}
     for scen, by_cut in res["blind"].items():
-        cont_all[scen] = {}
-        for c in cuts:
-            pred, post = by_cut[c]
-            we = available(data.weather, scen, c)
-            cont_all[scen][c] = containment.evaluate(
-                data.terrain, data.resources, post, pred["p_new_affected_6"],
-                pipeline.wind_fn_for(we)(c), n_samples=a.containment_samples, seed=a.seed)
-            print(f"[blackout] containment {scen}@{c}: "
-                  + ", ".join(f"{p} {m['burned_area_ha'][0]:.0f} ha"
-                              for p, m in cont_all[scen][c]["summary"].items()))
         dash = dashboard(data, scen, {c: v[0] for c, v in by_cut.items()},
-                         {c: v[1] for c, v in by_cut.items()}, cont_all[scen])
+                         {c: v[1] for c, v in by_cut.items()}, None)
         (out / f"dashboard_{scen}.json").write_text(json.dumps(dash), encoding="utf-8")
     cal_preds = res["calib"]["preds"]
     (out / "dashboard_CAL01.json").write_text(json.dumps(dashboard(
         data, "CAL01", cal_preds, {}, None, res["calib"]["scores"])), encoding="utf-8")
-    (out / "containment.json").write_text(json.dumps(
-        {s: {str(c): {k: v[k] for k in ("summary", "plans", "n_samples", "horizon_steps",
-                                         "wind")} for c, v in bc.items()}
-         for s, bc in cont_all.items()}, indent=1), encoding="utf-8")
+    starts = tuple(int(c) for c in a.containment_starts.split(",") if c.strip())
+    cont = containment_run.run(data, res["kernel"], res["comp"], starts,
+                               a.containment_samples, a.seed) if starts else {}
+    if cont:
+        containment_run.save(cont, out)
+        containment_run.update_dashboards(cont, out)
     if not a.no_results:
-        write_results(results_md(res["summary"], res["calib"]["scores"], cont_all,
+        write_results(results_md(res["summary"], res["calib"]["scores"], {},
                                  data.cleaning_report, time.time() - t0))
+        if cont:
+            containment_run.write_results(containment_run.results_md(cont, a.containment_samples),
+                                          RESULTS)
     print(f"[blackout] all outputs in {out} ({(time.time() - t0) / 60:.1f} min)")
 
 
