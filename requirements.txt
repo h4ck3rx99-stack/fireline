@@ -1,0 +1,15 @@
+# Core (offline): simulation, data, models, optimiser, evaluation, API + dashboard, tests
+numpy==2.4.6
+pandas==3.1.2
+scipy==1.17.1
+scikit-learn==1.9.1
+lightgbm==4.7.0
+pyyaml==6.0.5
+fastapi==0.168.3
+uvicorn==0.58.0
+httpx==0.29.0
+requests
+pydantic==2.14.4
+pytest==9.2.0
+# Optional, online only (Adaption copilot + Adaptive Data): pip install adaption==0.21.0 python-dotenv
+# Optional, offline commander model (GPU): see fireline/copilot/requirements-local.txt
