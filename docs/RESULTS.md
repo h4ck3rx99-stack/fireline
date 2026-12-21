@@ -60,7 +60,7 @@ CAL01 scored leave-one-checkpoint-out (sensor model and calibrator never see the
 | p_new_affected_6 | baseline_a_latest_reading | 0.0817 | 0.3370 | 0.484 |
 | p_new_affected_6 | baseline_b_original_sim | 0.1151 | 0.9318 | 0.463 |
 
-**Weak checkpoints (CAL01 LOCO):** the filter is not better than the best baseline or has AUC < 0.7 at checkpoint(s) 54: 54: p_affected_now Brier 0.384 vs best baseline 0.366, AUC 0.87; 54: p_burning_now Brier 0.095 vs best baseline 0.114, AUC 0.63; 54: p_new_affected_3 Brier 0.057 vs best baseline 0.055, AUC 0.53; 54: p_new_affected_6 Brier 0.103 vs best baseline 0.100, AUC 0.56. Checkpoint 54 follows CAL01's second wind shift (steps 42-54); wind packets arrive up to 12 steps late, so the filter likely propagates with the pre-shift wind. Both BLIND scenarios also have a second shift before step 54 (BLIND01 48-54, BLIND02 42-48): treat BLIND step-54 predictions as low-confidence.
+**Weak checkpoints (CAL01 LOCO):** the filter is not better than the best baseline or has AUC < 0.7 at checkpoint(s) 54: 54: p_affected_now Brier 0.384 vs best baseline 0.366, AUC 0.87; 54: p_burning_now Brier 0.095 vs best baseline 0.114, AUC 0.63; 54: p_new_affected_3 Brier 0.057 vs best baseline 0.055, AUC 0.53; 54: p_new_affected_6 Brier 0.103 vs best baseline 0.100, AUC 0.56. Diagnosis for checkpoint 54 (run 3, 4 seeds x 2 burn durations): the filter loses the fire. It estimates 106-1,112 affected cells against 2,060 true, and in the worst runs 84-92% of particles hold a fire that died early. Stale wind is NOT the cause: the newest wind packet in the network is 0 steps old at every cutoff. The same test on BLIND step 54 shows essentially no dead particles and the expected affected area grows at every checkpoint, but it varies widely by seed (BLIND01 1,369-1,942 cells, BLIND02 1,006-1,754): treat BLIND step-54 predictions as low-confidence.
 
 ### CAL01 per checkpoint (filter, calibrated)
 
@@ -468,4 +468,32 @@ Paired differences in burned ha (negative = v3 burns less), mean [95% CI]:
 
 **Verdict:** **v3 is not better than greedy** (no row where it is significantly better without a significant loss elsewhere). The honest statement above stands: no optimiser advantage claimed on the Blackout; no further iteration on BLIND results.
 <!-- BLACKOUT-V3:END -->
+<!-- BLACKOUT-WIND:BEGIN -->
+### Staleness-widened wind (last bounded attempt on step 54): REVERTED
+
+Each particle carries its own wind, widened when the newest wind packet is old, with an optional large-shift hypothesis. CAL01 leave-one-checkpoint-out only. Keep rule, fixed before running: step 54's mean Brier improves and no other checkpoint worsens by more than 2%. Result: step 54 0.1597 -> 0.1596, step 66 0.0899 -> 0.0919 (+2.1%), so it was reverted (off by default). It had little to act on: the newest wind packet is never more than 2 steps old. Source: `python -m fireline.blackout.tune_wind`.
+
+| target | cutoff | Brier before | Brier after | AUC before | AUC after |
+|---|---|---|---|---|---|
+| p_burning_now | 18 | 0.0142 | 0.0142 | 0.989 | 0.989 |
+| p_burning_now | 30 | 0.0343 | 0.0343 | 0.960 | 0.960 |
+| p_burning_now | 42 | 0.0611 | 0.0611 | 0.893 | 0.893 |
+| p_burning_now | 54 | 0.0953 | 0.0953 | 0.627 | 0.627 |
+| p_burning_now | 66 | 0.0855 | 0.0858 | 0.745 | 0.745 |
+| p_affected_now | 18 | 0.0110 | 0.0110 | 0.997 | 0.997 |
+| p_affected_now | 30 | 0.0288 | 0.0288 | 0.991 | 0.991 |
+| p_affected_now | 42 | 0.0657 | 0.0657 | 0.969 | 0.969 |
+| p_affected_now | 54 | 0.3835 | 0.3835 | 0.869 | 0.869 |
+| p_affected_now | 66 | 0.1340 | 0.1419 | 0.921 | 0.919 |
+| p_new_affected_3 | 18 | 0.0148 | 0.0148 | 0.982 | 0.982 |
+| p_new_affected_3 | 30 | 0.0275 | 0.0275 | 0.925 | 0.925 |
+| p_new_affected_3 | 42 | 0.0484 | 0.0485 | 0.870 | 0.868 |
+| p_new_affected_3 | 54 | 0.0568 | 0.0565 | 0.533 | 0.547 |
+| p_new_affected_3 | 66 | 0.0550 | 0.0548 | 0.773 | 0.785 |
+| p_new_affected_6 | 18 | 0.0261 | 0.0261 | 0.984 | 0.984 |
+| p_new_affected_6 | 30 | 0.0502 | 0.0502 | 0.917 | 0.917 |
+| p_new_affected_6 | 42 | 0.0763 | 0.0763 | 0.872 | 0.873 |
+| p_new_affected_6 | 54 | 0.1032 | 0.1031 | 0.557 | 0.545 |
+| p_new_affected_6 | 66 | 0.0850 | 0.0853 | 0.813 | 0.809 |
+<!-- BLACKOUT-WIND:END -->
 <!-- BLACKOUT:END -->

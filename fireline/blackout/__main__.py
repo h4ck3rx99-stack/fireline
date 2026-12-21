@@ -93,10 +93,13 @@ def weak_checkpoints_md(scores) -> str:
     cps = sorted({w.split(':')[0] for w in weak})
     return ("**Weak checkpoints (CAL01 LOCO):** the filter is not better than the best baseline or "
             "has AUC < 0.7 at checkpoint(s) " + ", ".join(cps) + ": " + "; ".join(weak) +
-            ". Checkpoint 54 follows CAL01's second wind shift (steps 42-54); wind packets arrive "
-            "up to 12 steps late, so the filter likely propagates with the pre-shift wind. "
-            "Both BLIND scenarios also have a second shift before step 54 (BLIND01 48-54, "
-            "BLIND02 42-48): treat BLIND step-54 predictions as low-confidence.")
+            ". Diagnosis for checkpoint 54 (run 3, 4 seeds x 2 burn durations): the filter loses "
+            "the fire. It estimates 106-1,112 affected cells against 2,060 true, and in the worst "
+            "runs 84-92% of particles hold a fire that died early. Stale wind is NOT the cause: "
+            "the newest wind packet in the network is 0 steps old at every cutoff. The same test "
+            "on BLIND step 54 shows essentially no dead particles and the expected affected area "
+            "grows at every checkpoint, but it varies widely by seed (BLIND01 1,369-1,942 cells, "
+            "BLIND02 1,006-1,754): treat BLIND step-54 predictions as low-confidence.")
 
 
 def results_md(summary, scores, cont_all: dict, cleaning: dict, elapsed: float) -> str:
@@ -137,7 +140,7 @@ def results_md(summary, scores, cont_all: dict, cleaning: dict, elapsed: float) 
     return "\n".join(lines)
 
 
-NESTED = ("BLACKOUT-CONTAIN", "BLACKOUT-SANITY", "BLACKOUT-V3")
+NESTED = ("BLACKOUT-CONTAIN", "BLACKOUT-SANITY", "BLACKOUT-V3", "BLACKOUT-WIND")
 
 
 def write_results(md: str) -> None:
