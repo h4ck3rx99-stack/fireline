@@ -60,3 +60,35 @@ class StageCalibrator:
     def extrapolating(self, raw: dict, mask: np.ndarray) -> bool:
         s = stage_of(raw, mask)
         return self.stage_range is not None and not (self.stage_range[0] <= s <= self.stage_range[1])
+
+
+CAP_TARGETS = ("p_new_affected_3", "p_new_affected_6")
+CAP_EDGES = (0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9)
+
+
+class TailCap:
+    """Recalibrate the unsupported top tail of the forecast targets (fitted LOCO only).
+
+    On the training checkpoints' calibrated predictions: `edge` = the highest of CAP_EDGES with
+    >= min_n cells at or above it; predictions above `edge` are replaced by the observed rate of
+    training cells above `edge` (or clipped to `edge` if there are none)."""
+
+    def __init__(self, min_n: int = 50):
+        self.min_n = min_n
+        self.params: dict[str, tuple[float, float]] = {}
+
+    def fit(self, preds: list[dict], truths: list[dict], mask: np.ndarray) -> "TailCap":
+        for t in CAP_TARGETS:
+            p = np.concatenate([q[t][mask] for q in preds])
+            y = np.concatenate([tr[t][mask] for tr in truths])
+            edge = max([e for e in CAP_EDGES if (p >= e).sum() >= self.min_n], default=0.3)
+            above = p > edge
+            rate = float(y[above].mean()) if above.any() else edge
+            self.params[t] = (edge, rate)
+        return self
+
+    def apply(self, pred: dict) -> dict:
+        out = dict(pred)
+        for t, (edge, rate) in self.params.items():
+            out[t] = np.where(pred[t] > edge, rate, pred[t]).astype(np.float32)
+        return out

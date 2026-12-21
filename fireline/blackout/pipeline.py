@@ -140,6 +140,8 @@ def run_calibration(data: BlackoutData, kernel, cfg: Config, log=print) -> dict[
     calibrated_preds: dict[int, dict[str, np.ndarray]] = {}
     chosen_burn: dict[int, float] = {}
     stage_preds: dict[int, dict[str, np.ndarray]] = {}
+    caps: dict[int, Any] = {}
+    calcap_preds: dict[int, dict[str, np.ndarray]] = {}
     for k in cuts:
         t0 = time.time()
         sensor_k = fit_sensor(data, exclude=(k,))
@@ -155,12 +157,23 @@ def run_calibration(data: BlackoutData, kernel, cfg: Config, log=print) -> dict[
         from fireline.blackout.stagecal import StageCalibrator
         sc_k = StageCalibrator().fit([raw[c] for c in others], [truths[c] for c in others], mask)
         stage_k = sc_k.apply(raw[k], mask)
+        from fireline.blackout.stagecal import TailCap
+        cap_k = TailCap().fit([sc_k.apply(raw[c], mask) for c in others],
+                              [truths[c] for c in others], mask)
+        stage_k = cap_k.apply(stage_k)          # LOCO: cap fitted on the other checkpoints only
         stage_preds[k] = stage_k
+        caps[k] = cap_k.params
+        cal_others = [_calibrate([raw[c2] for c2 in others], [truths[c2] for c2 in others],
+                                 raw[c], mask) for c in others]
+        capo_k = TailCap().fit(cal_others, [truths[c] for c in others], mask)
+        calcap_k = capo_k.apply(cal_k)
+        calcap_preds[k] = calcap_k
         a_params = baselines.fit_latest_reading(data, scen, others)
         pred_a = baselines.latest_reading(available(data.thermal, scen, k), a_params,
                                           data.terrain.burnable)
         pred_b = baseline_b(data, scen, k, cfg)
-        for name, pred in (("filter_calibrated", cal_k), ("filter_stagecal", stage_k),
+        for name, pred in (("filter_calibrated", cal_k), ("filter_stagecal_capped", stage_k),
+                           ("filter_calibrated_capped", calcap_k),
                            ("filter_raw", raw[k]),
                            ("baseline_a_latest_reading", pred_a),
                            ("baseline_b_original_sim", pred_b)):
@@ -169,7 +182,7 @@ def run_calibration(data: BlackoutData, kernel, cfg: Config, log=print) -> dict[
         log(f"[blackout] CAL01 LOCO cutoff {k}: burn_mean_steps={burn_k} "
             f"({time.time() - t0:.0f}s)")
     return {"scores": pd.DataFrame(rows), "preds": calibrated_preds, "burn": chosen_burn,
-            "stage_preds": stage_preds}
+            "stage_preds": stage_preds, "caps": caps, "calcap_preds": calcap_preds}
 
 
 # ----------------------------------------------------------------------------- BLIND
@@ -233,16 +246,30 @@ def run_all(raw_dir: str = "data/raw_twist", cfg: Config | None = None,
     calib["scores"].to_csv(out_dir / "scores_CAL01_loco.csv", index=False)
     write_predictions(predictions_frame("CAL01", calib["preds"]), "CAL01", out_dir)
     write_predictions(predictions_frame("CAL01", calib["stage_preds"]), "CAL01_stagecal", out_dir)
+    write_predictions(predictions_frame("CAL01", calib["calcap_preds"]), "CAL01_calcap", out_dir)
     blind = {}
     comp = fit_blind_components(data, kernel, cfg)
     for scen in ("BLIND01", "BLIND02"):
         blind[scen] = run_blind(data, kernel, scen, cfg, comp, log)
-        from fireline.blackout.stagecal import StageCalibrator
-        sc = StageCalibrator().fit(comp["cal_raw"], comp["cal_truth"],
-                                   data.terrain.burnable.astype(bool))
-        write_predictions(predictions_frame(scen, {
-            c: sc.apply(v[2], data.terrain.burnable.astype(bool))
-            for c, v in blind[scen].items()}).assign(scenario_id=scen), f"{scen}_stagecal", out_dir)
+        from fireline.blackout.stagecal import StageCalibrator, TailCap
+        m = data.terrain.burnable.astype(bool)
+        sc = StageCalibrator().fit(comp["cal_raw"], comp["cal_truth"], m)
+        cap = TailCap().fit([sc.apply(r, m) for r in comp["cal_raw"]], comp["cal_truth"], m)
+        stage_blind = {c: cap.apply(sc.apply(v[2], m)) for c, v in blind[scen].items()}
+        capo = TailCap().fit([_calibrate(comp["cal_raw"], comp["cal_truth"], r, m)
+                              for r in comp["cal_raw"]], comp["cal_truth"], m)
+        orig_blind = {c: capo.apply(v[0]) for c, v in blind[scen].items()}
+        # Official choice rule (fixed before results): the lower mean CAL01 LOCO log loss over
+        # the 4 targets of original+cap vs stage+cap (ties -> stage+cap).
+        ll = calib["scores"].groupby("model")["logloss"].mean()
+        use_stage = (ll.get("filter_stagecal_capped", np.inf)
+                     <= ll.get("filter_calibrated_capped", np.inf))
+        official, alt = (stage_blind, orig_blind) if use_stage else (orig_blind, stage_blind)
+        calib["official_calibrator"] = "stagecal_capped" if use_stage else "original_capped"
+        write_predictions(predictions_frame(scen, alt),
+                          f"{scen}_{'original_capped' if use_stage else 'stagecal_capped'}", out_dir)
+        for c in blind[scen]:
+            blind[scen][c] = (official[c], blind[scen][c][1], blind[scen][c][2])
         write_predictions(predictions_frame(scen, {c: v[0] for c, v in blind[scen].items()}),
                           scen, out_dir)
     summary = summarise_scores(calib["scores"])

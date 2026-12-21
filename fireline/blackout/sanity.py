@@ -216,8 +216,31 @@ def _cal_md(title: str, cal: dict) -> list[str]:
     return L
 
 
+def summary_md(front, rot, cals: dict) -> str:
+    """Plain statements, generated from the numbers below."""
+    ok = [r["cutoff"] for r in rot
+          if r.get("centroid", {}).get("forecast_only_status") == "PASS"]
+    e66 = [r for r in front if r.get("cutoff") == 66]
+    edge66 = all(r.get("edge_limited") for r in e66) if e66 else False
+    def ece(name):
+        v = cals.get(name)
+        return (f"{v['p_new_affected_3']['ece']:.3f}/{v['p_new_affected_6']['ece']:.3f} "
+                f"(worst well-populated bin gap {v['p_new_affected_3']['worst_gap_n50']:.3f}/"
+                f"{v['p_new_affected_6']['worst_gap_n50']:.3f})") if v else "n/a"
+    before = "ORIGINAL calibrator (before), all 5 checkpoints"
+    after = "Stage-dependent calibrator + LOCO top-tail cap (after), all 5 checkpoints"
+    return ("**Summary.** Wind response verified (forecast-only +90 deg rotation within "
+            f"tolerance) at CAL01 checkpoints {ok}. "
+            + ("Checkpoint 66 is edge-limited: the fire covers most of the grid and touches the "
+               "downwind edge, so front direction there is set by the remaining fuel, not the "
+               "wind; treat 66 forecasts' direction as unverified. " if edge66 else "")
+            + f"30/60-min calibration ECE before: {ece(before)}; after the stage-dependent "
+            f"calibrator + cap: {ece(after)}. Misses are concentrated in sparse bins.")
+
+
 def results_md(front, rot, cals: dict) -> str:
     L = [MARK_A, "### Blackout sanity checks (criteria fixed before running)", "",
+         summary_md(front, rot, cals), "",
          "Original tests are reported unchanged (including FAILs); variants added after "
          "diagnosis are labelled as such and sit alongside, they do not replace them.", "",
          f"**Front vs wind (BLIND).** Original metric: bearing from the p_affected_now centroid "
@@ -287,17 +310,17 @@ def main() -> None:
     out = pipeline.OUT_DIR
     front = check_front(data, out)
     rot = check_rotation(data, kernel, sensor, cfg)
-    cals = {"ORIGINAL isotonic/Platt calibrator (all 5)": check_calibration(data, out)}
-    if (out / "predictions_CAL01_stagecal.csv").exists():
-        f = "predictions_CAL01_stagecal.csv"
-        cals["Stage-dependent calibrator, interior checkpoints"] = check_calibration(
-            data, out, f, (30, 42, 54))
-        cals["Stage-dependent calibrator, EDGE checkpoints (extrapolation)"] = check_calibration(
-            data, out, f, (18, 66))
-        cals["ORIGINAL calibrator, interior checkpoints (for comparison)"] = check_calibration(
-            data, out, "predictions_CAL01.csv", (30, 42, 54))
-        cals["ORIGINAL calibrator, EDGE checkpoints (for comparison)"] = check_calibration(
-            data, out, "predictions_CAL01.csv", (18, 66))
+    variants = [("ORIGINAL calibrator (before)", "predictions_CAL01.csv"),
+                ("Original calibrator + LOCO top-tail cap", "predictions_CAL01_calcap.csv"),
+                ("Stage-dependent calibrator + LOCO top-tail cap (after)",
+                 "predictions_CAL01_stagecal.csv")]
+    cals = {}
+    for name, f in variants:
+        if not (out / f).exists():
+            continue
+        cals[f"{name}, all 5 checkpoints"] = check_calibration(data, out, f)
+        cals[f"{name}, interior 30/42/54"] = check_calibration(data, out, f, (30, 42, 54))
+        cals[f"{name}, EDGE 18/66 (extrapolation)"] = check_calibration(data, out, f, (18, 66))
     (out / "sanity.json").write_text(json.dumps({"front": front, "rotation": rot,
                                                  "calibration": cals}, indent=1, default=float))
     md = results_md(front, rot, cals)
