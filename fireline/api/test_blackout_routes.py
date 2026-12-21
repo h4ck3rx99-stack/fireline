@@ -64,3 +64,19 @@ def test_real_output_wins_over_fixture(env):
     assert d["marker"] == 1 and d["fixture"] is False
     (out / "dashboard_BAD.json").write_text("{not json", encoding="utf-8")
     assert c.get("/blackout/BAD").status_code == 500
+
+
+def test_map_is_north_up():
+    """x east, y NORTH: y=60 must render in the top half, y=0 at the bottom; latest packet per cell."""
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    out = json.loads(subprocess.run([node, str(ROOT / "web" / "scripts" / "blackout_orient_check.mjs")], capture_output=True, text=True, check=True).stdout)
+    size = 64 * 10
+    assert out["top"][1] < size / 2 and out["top"][0] == 105          # (x=10, y=60) -> top half
+    assert out["bottom"][1] > size / 2                                 # (0, 0) -> bottom
+    assert out["ign"][1] == (63 - 31 + 0.5) * 10
+    latest = {(p["x"], p["y"]): p for p in out["latest"]}
+    assert len(latest) == 2 and latest[(1, 1)]["weight"] == 0.7        # newest wins, tie -> higher weight

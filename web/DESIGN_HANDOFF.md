@@ -92,6 +92,8 @@ SITREP header and assistant replies show a secondary-text badge from the respons
 
 # BLACKOUT: dashboard tab + API (agent/design)
 
+> Round 2 changes are in the section at the end of this block (north-up fix, packet declutter, real-data screenshots).
+
 ## What works
 - `GET /blackout/scenarios` and `GET /blackout/{scenario_id}` (`fireline/api/blackout_routes.py`, mounted in `app.py`). Reads `outputs/blackout/dashboard_<id>.json`; if a scenario has no real file, falls back to the synthetic fixture in `runs/blackout_fixture/` (response carries `fixture: true`, UI shows a SYNTHETIC FIXTURE tag). Id is regex-whitelisted (`[A-Za-z0-9_]{1,32}`) and must match a listed file, so no path traversal; 400 bad id, 404 unknown, 500 unreadable. Tests: `fireline/api/test_blackout_routes.py`.
 - New **Blackout** tab (`web/src/blackout.js`, hash `#blackout?id=BLIND01&cp=2&layer=p_affected_now&plan=optimised&packets=1&units=1`): scenario picker, checkpoint slider/buttons (18/30/42/54/66), map layer select (terrain only, burning now, affected now, uncertainty, forecast +30, forecast +60), toggles for observed packets and units, plan overlay (off / optimised / greedy / both).
@@ -111,3 +113,11 @@ SITREP header and assistant replies show a secondary-text badge from the respons
 - At 1366x768 the right rail scrolls (scores and containment sit below the fold); the map shrinks to leave room for the toolbar.
 - No playback, only discrete checkpoints. Plan overlay draws unit-to-target lines, not paths. Packet value is shown via the hot outline and tooltip only.
 - Fixture packets/forecasts are illustrative; do not read the visuals as results.
+
+## Blackout round 2 (agent/design)
+- **North-up fix:** model convention is x east, y north, so a cell (x, y) is drawn at screen row 63-y for every layer: probability and uncertainty cells, hillshade (light direction kept screen-NW), rock hatch, packets, units, plan lines, ignition crosshair. Hover shows the true (x, y) (packets, plus a cell readout with the layer value when no packet is near). Small "N" arrow at the top of the map; wind arrow unchanged. Real data now draws U3 (C4032) top-left and U1 (C0000) bottom-left.
+- **Test:** `fireline/api/test_blackout_routes.py::test_map_is_north_up` runs `web/scripts/blackout_orient_check.mjs` (loads `blackout.js` in a node vm) and asserts (x=10, y=60) lands in the top half, (0,0) at the bottom, ignition at row 63-31, and the latest-per-cell rule. Skips if node is missing.
+- **Packet clutter:** default is the latest packet per cell (smallest `age_steps`, tie to highest trust weight), markers about 0.4 cell wide, no stale rings. New toggle "All packets, last hour" (age <= 6 steps, rings back on; hash `pall=1`). A line under the source table says "showing N of M"; the table always counts all packets. Real data: BLIND01 step 42 shows 899 of 1174.
+- Containment: `contained` is labelled "Contained (0 to 1)" and treated as higher-is-better.
+- **Screenshots (real data, runs/screens/):** `blackout-real-affected`, `-allpackets`, `-burning`, `-forecast30`, `-forecast60`, `-uncertainty`, `-cal01` (1920x1080), `-1366` (1366x768).
+- **Gaps:** even latest-per-cell leaves ~900 markers (sampling covers most cells); the fire is readable but the map stays busy, use the Observed packets toggle for a clean view. The real BLIND01 plan arrays are empty at the checkpoints I looked at ("No actions at this checkpoint"), so the plan overlay shows nothing there. `containment_by_cutoff` and `containment_dynamics` in the real JSON are not shown.

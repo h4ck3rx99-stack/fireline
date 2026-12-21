@@ -1,5 +1,5 @@
 /* Blackout tab: hidden fire state reconstructed from late, conflicting sensors (reads GET /blackout/{id}). */
-const BK = { ids: [], fixtureIds: {}, data: {}, id: null, ci: 0, field: "p_affected_now", packets: true, units: true, plan: "off", metric: "brier", err: null };
+const BK = { ids: [], fixtureIds: {}, data: {}, id: null, ci: 0, field: "p_affected_now", packets: true, pkAll: false, units: true, plan: "off", metric: "brier", err: null };
 const BK_FIELDS = [
   ["none", "Terrain only"], ["p_burning_now", "Burning now"], ["p_affected_now", "Affected now"],
   ["uncertainty", "Uncertainty"], ["p_new_affected_3", "Forecast +30 min"], ["p_new_affected_6", "Forecast +60 min"],
@@ -12,7 +12,7 @@ const BK_RAMP = {
 /* Okabe-Ito colours + a distinct shape per source so colour is never the only cue */
 const BK_SRC = { DRONE_A: ["#56B4E9", "circle", "Drone A (mobile IR)"], DRONE_B: ["#CC79A7", "square", "Drone B (mobile IR)"], SAT_A: ["#F0E442", "diamond", "Satellite A (IR)"], GROUND_A: ["#FFFFFF", "triangle", "Ground A (heat nodes)"] };
 const BK_STALE = 6, BK_LOW = 0.3;
-const BK_MET = [["burned_area_ha", "Burned area (ha)", 0, -1], ["containment_time_min", "Containment (min)", 0, -1], ["resources_used", "Resources used", 0, -1], ["total_travel_km", "Travel (km)", 1, -1], ["cells_saved_high_risk", "High-risk cells saved", 0, 1]];
+const BK_MET = [["burned_area_ha", "Burned area (ha)", 0, -1], ["containment_time_min", "Containment (min)", 0, -1], ["resources_used", "Resources used", 0, -1], ["total_travel_km", "Travel (km)", 1, -1], ["cells_saved_high_risk", "High-risk cells saved", 0, 1], ["contained", "Contained (0 to 1)", 2, 1]];
 const BK_TARGETS = [["p_burning_now", "Burning now"], ["p_affected_now", "Affected now"], ["p_new_affected_3", "New +30 min"], ["p_new_affected_6", "New +60 min"]];
 let bkBase = null, bkBaseId = null, bkHits = [];
 
@@ -24,6 +24,16 @@ function bkRamp(name, v) {
   }
   return st[st.length - 1][1];
 }
+/* model convention: x east, y NORTH. Screen row 0 is the top, so a cell (x, y) is drawn at screen row N-1-y. */
+function bkPx(x, y, cell) { return [(x + 0.5) * cell, (63 - y + 0.5) * cell]; }
+function bkCellTop(y, cell) { return (63 - y) * cell; }
+/* one marker per cell: latest packet (smallest age), ties -> highest trust weight */
+function bkLatest(pk) {
+  const m = new Map();
+  for (const p of pk) { const k = p.y * 64 + p.x, q = m.get(k); if (!q || p.age_steps < q.age_steps || (p.age_steps === q.age_steps && p.weight > q.weight)) m.set(k, p); }
+  return [...m.values()];
+}
+function bkShown(cp) { return BK.pkAll ? cp.packets.filter((p) => p.age_steps <= BK_STALE) : bkLatest(cp.packets); }
 function bkCur() { const d = BK.data[BK.id]; return d ? [d, d.checkpoints[Math.min(BK.ci, d.checkpoints.length - 1)]] : [null, null]; }
 function bkRampName(f) { return f === "uncertainty" ? "u" : "p"; }
 
@@ -31,8 +41,8 @@ function bkBaseLayer(d) {   /* hillshade of elevation + rock, cached per scenari
   if (bkBaseId === d.scenario_id && bkBase) return bkBase;
   const c = document.createElement("canvas"); c.width = c.height = 64; const x = c.getContext("2d"), im = x.createImageData(64, 64), E = d.terrain.elevation_m;
   for (let j = 0; j < 64; j++) for (let i = 0; i < 64; i++) {
-    const dx = E[j][Math.min(63, i + 1)] - E[j][Math.max(0, i - 1)], dy = E[Math.min(63, j + 1)][i] - E[Math.max(0, j - 1)][i];
-    const sh = Math.max(0, Math.min(1, 0.5 - (dx - dy) / 90)), g = 34 + sh * 52, rock = !d.terrain.burnable[j][i], k = (j * 64 + i) * 4;
+    const dx = E[j][Math.min(63, i + 1)] - E[j][Math.max(0, i - 1)], dy = E[Math.max(0, j - 1)][i] - E[Math.min(63, j + 1)][i];   /* dy: screen-down (south) minus up (north) */
+    const sh = Math.max(0, Math.min(1, 0.5 - (dx - dy) / 90)), g = 34 + sh * 52, rock = !d.terrain.burnable[j][i], k = ((63 - j) * 64 + i) * 4;
     im.data[k] = rock ? g * 0.75 : g; im.data[k + 1] = rock ? g * 0.8 : g; im.data[k + 2] = rock ? g * 1.15 + 14 : g * 1.03; im.data[k + 3] = 255;
   }
   x.putImageData(im, 0, 0); bkBase = c; bkBaseId = d.scenario_id; return c;
@@ -53,40 +63,40 @@ function bkDraw() {
   const cell = size / 64;
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high"; ctx.drawImage(bkBaseLayer(d), 0, 0, size, size);
   ctx.strokeStyle = "rgba(139,148,158,.35)"; ctx.lineWidth = 1;     /* rock hatch */
-  for (let j = 0; j < 64; j++) for (let i = 0; i < 64; i++) if (!d.terrain.burnable[j][i] && (i + j) % 3 === 0) { ctx.beginPath(); ctx.moveTo(i * cell, (j + 1) * cell); ctx.lineTo((i + 1) * cell, j * cell); ctx.stroke(); }
+  for (let j = 0; j < 64; j++) for (let i = 0; i < 64; i++) if (!d.terrain.burnable[j][i] && (i + j) % 3 === 0) { { const t = bkCellTop(j, cell); ctx.beginPath(); ctx.moveTo(i * cell, t + cell); ctx.lineTo((i + 1) * cell, t); ctx.stroke(); } }
   if (BK.field !== "none") {
     const g = cp[BK.field], rn = bkRampName(BK.field);
     for (let j = 0; j < 64; j++) for (let i = 0; i < 64; i++) {
       const v = g[j][i]; if (v < 0.02 || !d.terrain.burnable[j][i]) continue;
       const [r, gg, b] = bkRamp(rn, BK.field === "uncertainty" ? v / 0.5 : v); ctx.fillStyle = "rgba(" + r + "," + gg + "," + b + "," + (0.3 + 0.68 * v).toFixed(2) + ")";
-      ctx.fillRect(i * cell, j * cell, cell + 0.6, cell + 0.6);
+      ctx.fillRect(i * cell, bkCellTop(j, cell), cell + 0.6, cell + 0.6);
     }
   }
-  const ix = 31.5 * cell, iy = 31.5 * cell;    /* ignition cell C2015 */
+  const [ix, iy] = bkPx(31, 31, cell);    /* ignition cell C2015 */
   ctx.strokeStyle = "#E6E8EB"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(ix, iy, cell * 1.3, 0, 6.2832); ctx.moveTo(ix - cell * 2, iy); ctx.lineTo(ix + cell * 2, iy); ctx.moveTo(ix, iy - cell * 2); ctx.lineTo(ix, iy + cell * 2); ctx.stroke();
   const plans = BK.plan === "both" ? ["greedy", "optimised"] : BK.plan === "off" ? [] : [BK.plan];
   for (const pn of plans) {
     const opt = pn === "optimised"; ctx.lineWidth = 2; ctx.strokeStyle = opt ? "#3FD0E0" : "#C9D1D9"; ctx.setLineDash(opt ? [] : [6, 4]); ctx.fillStyle = ctx.strokeStyle;
     for (const a of cp.plan[pn] || []) {
       const u = d.units.find((q) => q.unit_id === a.unit_id); if (!u) continue;
-      const ux = (u.x + 0.5) * cell, uy = (u.y + 0.5) * cell, tx = (a.x + 0.5) * cell, ty = (a.y + 0.5) * cell;
+      const [ux, uy] = bkPx(u.x, u.y, cell), [tx, ty] = bkPx(a.x, a.y, cell);
       ctx.beginPath(); ctx.moveTo(ux, uy); ctx.lineTo(tx, ty); ctx.stroke(); ctx.setLineDash([]);
       ctx.beginPath(); ctx.arc(tx, ty, 4, 0, 6.2832); ctx.fill(); ctx.setLineDash(opt ? [] : [6, 4]);
     }
     ctx.setLineDash([]);
   }
   if (BK.units) for (const u of d.units) {
-    const x = (u.x + 0.5) * cell, y = (u.y + 0.5) * cell;
+    const [x, y] = bkPx(u.x, u.y, cell);
     ctx.fillStyle = "#0E1116"; ctx.strokeStyle = "#E6E8EB"; ctx.lineWidth = 2; ctx.fillRect(x - 7, y - 7, 14, 14); ctx.strokeRect(x - 7, y - 7, 14, 14);
-    ctx.fillStyle = "#E6E8EB"; ctx.font = "12px system-ui,sans-serif"; ctx.textBaseline = "middle"; ctx.textAlign = u.x > 50 ? "right" : "left"; ctx.fillText(u.unit_id, x + (u.x > 50 ? -11 : 11), y + (u.y > 56 ? -10 : 0));
+    ctx.fillStyle = "#E6E8EB"; ctx.font = "12px system-ui,sans-serif"; ctx.textBaseline = "middle"; ctx.textAlign = u.x > 50 ? "right" : "left"; ctx.fillText(u.unit_id, x + (u.x > 50 ? -11 : 11), y + (u.y < 7 ? -10 : 0));
   }
   bkHits = [];
-  if (BK.packets) for (const p of cp.packets) {
-    const [col, kind] = BK_SRC[p.source_id] || ["#8B949E", "circle"], x = (p.x + 0.5) * cell, y = (p.y + 0.5) * cell, r = Math.max(4.5, cell * 0.62), dropped = !(p.weight > 0), hot = p.value >= 0.5;
-    if (p.age_steps >= BK_STALE) { ctx.setLineDash([3, 3]); ctx.strokeStyle = "#E6E8EB"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y, r * 1.9, 0, 6.2832); ctx.stroke(); ctx.setLineDash([]); }
+  if (BK.packets) for (const p of bkShown(cp)) {
+    const [col, kind] = BK_SRC[p.source_id] || ["#8B949E", "circle"], [x, y] = bkPx(p.x, p.y, cell), r = Math.max(2, cell * 0.21), dropped = !(p.weight > 0), hot = p.value >= 0.5;
+    if (BK.pkAll && p.age_steps >= BK_STALE) { ctx.setLineDash([3, 3]); ctx.strokeStyle = "#E6E8EB"; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(x, y, r * 2.2, 0, 6.2832); ctx.stroke(); ctx.setLineDash([]); }
     ctx.globalAlpha = dropped ? 1 : 0.25 + 0.75 * p.weight; bkShape(ctx, kind, x, y, r);
     if (dropped) { ctx.setLineDash([2, 2]); ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.stroke(); ctx.setLineDash([]); }
-    else { ctx.fillStyle = col; ctx.fill(); ctx.lineWidth = hot ? 2.5 : 1.5; ctx.strokeStyle = hot ? "#FF6A1A" : "#0E1116"; ctx.stroke(); }
+    else { ctx.fillStyle = col; ctx.fill(); ctx.lineWidth = hot ? 1.6 : 1; ctx.strokeStyle = hot ? "#FF6A1A" : "#0E1116"; ctx.stroke(); }
     ctx.globalAlpha = 1; bkHits.push([x, y, p]);
   }
 }
@@ -115,7 +125,7 @@ function bkRail() {
   document.getElementById("bk-wind").innerHTML = '<div class="bk-wind">' + windSvg(w.from_deg) + '<div><div class="big">' + num(w.speed_ms, 1) + ' <span class="unit">m/s</span></div><div class="muted">from ' + compass(w.from_deg) + " " + num(w.from_deg, 0) + "\u00B0 (domain mean at cutoff)</div></div></div>";
   document.getElementById("bk-pk").innerHTML = '<table class="tbl mini"><thead><tr><th>Source</th><th class="r" title="packets available by cutoff">Total</th><th class="r" title="trust weight 0.3 or more">Used</th><th class="r" title="trust weight below 0.3">Distrusted</th><th class="r" title="trust weight 0, ignored by the filter">Dropped</th><th class="r" title="older than ' + BK_STALE + ' steps">Stale</th></tr></thead><tbody>' + rows +
     '<tr class="tot"><td>All sources</td><td class="r">' + tot.n + '</td><td class="r">' + tot.ok + '</td><td class="r">' + tot.low + '</td><td class="r">' + tot.drop + '</td><td class="r">' + tot.stale + "</td></tr></tbody></table>" +
-    '<div class="bk-key muted"><span>Opacity = trust weight</span><span><i class="ring"></i> stale (age \u2265 ' + BK_STALE + ' steps)</span><span><i class="hot"></i> hot reading (value \u2265 0.5)</span><span><i class="hol"></i> dropped</span></div>';
+    '<div class="muted">Map shows ' + (BK.pkAll ? "all packets from the last hour (age \u2264 " + BK_STALE + " steps)" : "the latest packet per cell") + ": " + bkShown(cp).length + " of " + tot.n + '. Table counts all.</div><div class="bk-key muted"><span>Opacity = trust weight</span><span><i class="ring"></i> stale (age \u2265 ' + BK_STALE + ' steps; shown in all-packets mode)</span><span><i class="hot"></i> hot reading (value \u2265 0.5)</span><span><i class="hol"></i> dropped</span></div>';
   const pl = (cp.plan[BK.plan === "greedy" ? "greedy" : "optimised"] || []);
   document.getElementById("bk-plan").innerHTML = '<div class="panel-h"><h2>Containment</h2><span class="muted">whole run</span></div>' + bkContain(d) +
     '<div class="panel-h pl"><h2>' + (BK.plan === "greedy" ? "Greedy" : "Optimised") + ' plan at step ' + cp.cutoff_step + '</h2></div>' +
@@ -159,9 +169,9 @@ const BlackoutView = {
     root.innerHTML = '<div class="bk"><div class="bk-main"><div class="bk-bar"><select id="bk-sc" aria-label="Blackout scenario"></select>' +
       '<div class="bk-scrub"><span class="muted">Checkpoint</span><div class="bk-sl"><input type="range" id="bk-cp" min="0" max="4" step="1" value="0" aria-label="Checkpoint"><div id="bk-ticks" class="bk-ticks2"></div></div><span class="clk" id="bk-clk"></span></div>' +
       '</div>' +
-      '<div class="map-wrap bk-map"><canvas id="bk-cv"></canvas><div class="ov tr" id="bk-fix" style="display:none" title="No dashboard_*.json from the pipeline yet; showing synthetic data">SYNTHETIC FIXTURE</div><div class="ov tl legend" id="bk-leg"></div><div class="ov bk-tip" id="bk-tip" style="display:none"></div></div>' +
+      '<div class="map-wrap bk-map"><canvas id="bk-cv"></canvas><div class="ov bk-n" aria-label="North is up"><svg viewBox="0 0 24 32" width="24" height="32" aria-hidden="true"><polygon points="12,2 19,20 12,16 5,20" fill="#E6E8EB"/></svg><b>N</b></div><div class="ov tr" id="bk-fix" style="display:none" title="No dashboard_*.json from the pipeline yet; showing synthetic data">SYNTHETIC FIXTURE</div><div class="ov tl legend" id="bk-leg"></div><div class="ov bk-tip" id="bk-tip" style="display:none"></div></div>' +
       '<div class="map-tools bk-tools"><label class="chk">Layer <select id="bk-field" aria-label="Map layer">' + BK_FIELDS.map(([k, l]) => '<option value="' + k + '">' + l + "</option>").join("") + "</select></label>" +
-      '<label class="chk"><input type="checkbox" id="bk-pk-on"> Observed packets</label><label class="chk"><input type="checkbox" id="bk-un-on"> Units</label>' +
+      '<label class="chk"><input type="checkbox" id="bk-pk-on"> Observed packets</label><label class="chk"><input type="checkbox" id="bk-pa-on"> All packets, last hour</label><label class="chk"><input type="checkbox" id="bk-un-on"> Units</label>' +
       '<label class="chk">Plan <select id="bk-plan-sel" aria-label="Containment plan"><option value="off">Off</option><option value="optimised">Optimised</option><option value="greedy">Greedy</option><option value="both">Both</option></select></label></div></div>' +
       '<div class="rail bk-rail"><section class="panel"><div class="panel-h"><h2>Domain wind</h2></div><div id="bk-wind"></div></section>' +
       '<section class="panel"><div class="panel-h"><h2>Packets by source</h2><span class="muted">available by cutoff</span></div><div id="bk-pk"></div></section>' +
@@ -172,22 +182,28 @@ const BlackoutView = {
     sc.innerHTML = BK.ids.map((i) => '<option value="' + i + '">' + i + "</option>").join("");
     const want = p.get("id") && BK.ids.includes(p.get("id")) ? p.get("id") : BK.id && BK.ids.includes(BK.id) ? BK.id : BK.ids.includes("BLIND01") ? "BLIND01" : BK.ids[0];
     if (p.get("cp") !== null && p.get("cp") !== "") BK.ci = +p.get("cp");
-    if (p.get("layer")) BK.field = p.get("layer"); if (p.get("packets") !== null) BK.packets = p.get("packets") !== "0"; if (p.get("units") !== null) BK.units = p.get("units") !== "0"; if (p.get("plan")) BK.plan = p.get("plan");
+    if (p.get("layer")) BK.field = p.get("layer"); if (p.get("packets") !== null) BK.packets = p.get("packets") !== "0"; if (p.get("pall") !== null) BK.pkAll = p.get("pall") === "1"; if (p.get("units") !== null) BK.units = p.get("units") !== "0"; if (p.get("plan")) BK.plan = p.get("plan");
     await bkLoad(want);
     if (!BK.data[BK.id]) { root.innerHTML = '<div class="panel pad muted">Could not load dashboard ' + esc(BK.id || "") + ": " + esc(BK.err || "") + "</div>"; return; }
     sc.value = BK.id; document.getElementById("bk-field").value = BK.field; document.getElementById("bk-plan-sel").value = BK.plan;
-    document.getElementById("bk-pk-on").checked = BK.packets; document.getElementById("bk-un-on").checked = BK.units;
+    document.getElementById("bk-pk-on").checked = BK.packets; document.getElementById("bk-un-on").checked = BK.units; document.getElementById("bk-pa-on").checked = BK.pkAll;
     sc.addEventListener("change", async () => { await bkLoad(sc.value); bkSet({}); });
     document.getElementById("bk-cp").addEventListener("input", (e) => bkSet({ ci: +e.target.value }));
     document.getElementById("bk-field").addEventListener("change", (e) => bkSet({ field: e.target.value }));
     document.getElementById("bk-plan-sel").addEventListener("change", (e) => bkSet({ plan: e.target.value }));
     document.getElementById("bk-pk-on").addEventListener("change", (e) => bkSet({ packets: e.target.checked }));
+    document.getElementById("bk-pa-on").addEventListener("change", (e) => bkSet({ pkAll: e.target.checked }));
     document.getElementById("bk-un-on").addEventListener("change", (e) => bkSet({ units: e.target.checked }));
     const cv = document.getElementById("bk-cv"), tip = document.getElementById("bk-tip");
     cv.addEventListener("mousemove", (e) => {
       const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
       let best = null, bd = 12; for (const h of bkHits) { const dd = Math.hypot(h[0] - mx, h[1] - my); if (dd < bd) { bd = dd; best = h; } }
-      if (!best) { tip.style.display = "none"; return; }
+      if (!best) {
+        const [d, cp] = bkCur(), cs = r.width / 64, cx = Math.floor(mx / cs), cy = 63 - Math.floor(my / cs);
+        if (!d || cx < 0 || cx > 63 || cy < 0 || cy > 63) { tip.style.display = "none"; return; }
+        tip.style.display = ""; tip.style.left = Math.min(mx + 12, r.width - 190) + "px"; tip.style.top = Math.min(my + 12, r.height - 90) + "px";
+        tip.innerHTML = "cell (" + cx + "," + cy + ")" + (d.terrain.burnable[cy][cx] ? "" : " \u00B7 rock") + (BK.field === "none" ? "" : "<br>" + num(cp[BK.field][cy][cx], 3)); return;
+      }
       const q = best[2]; tip.style.display = ""; tip.style.left = Math.min(mx + 12, r.width - 190) + "px"; tip.style.top = Math.min(my + 12, r.height - 90) + "px";
       tip.innerHTML = "<b>" + esc(q.source_id) + "</b> at (" + q.x + "," + q.y + ")<br>value " + num(q.value, 2) + " \u00B7 age " + q.age_steps + " steps<br>trust " + num(q.weight, 2) + (q.weight > 0 ? "" : " (dropped)");
     });

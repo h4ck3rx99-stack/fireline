@@ -156,3 +156,4 @@ select{cursor:pointer;max-width:200px}
 .bk-tools{flex-wrap:nowrap;gap:12px;white-space:nowrap}.bk .clk{white-space:nowrap;font-size:12px;min-width:0}
 @media (max-height:800px){.bk{--side:calc(100vh - 48px - 32px - 24px - 112px)}}
 #bk-fix{border-color:var(--tx2);color:var(--tx2);letter-spacing:.06em}
+.bk-n{top:8px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:4px;padding:4px 8px;pointer-events:none}.bk-n b{font-size:14px}
