@@ -84,11 +84,19 @@ class TailCap:
             edge = max([e for e in CAP_EDGES if (p >= e).sum() >= self.min_n], default=0.3)
             above = p > edge
             rate = float(y[above].mean()) if above.any() else edge
-            self.params[t] = (edge, rate)
+            # ceiling: highest observed frequency among well-populated (n >= min_n) bins on the
+            # training checkpoints; nothing may be predicted above what was ever observed there
+            bins = np.array([0, .02, .05, .1, .2, .3, .4, .5, .7, 1.0001])
+            idx = np.clip(np.digitize(p, bins) - 1, 0, len(bins) - 2)
+            obs = [float(y[idx == b].mean()) for b in range(len(bins) - 1)
+                   if (idx == b).sum() >= self.min_n]
+            ceiling = max(obs) if obs else 1.0
+            self.params[t] = (edge, rate, ceiling)
         return self
 
     def apply(self, pred: dict) -> dict:
         out = dict(pred)
-        for t, (edge, rate) in self.params.items():
-            out[t] = np.where(pred[t] > edge, rate, pred[t]).astype(np.float32)
+        for t, (edge, rate, ceiling) in self.params.items():
+            q = np.where(pred[t] > edge, rate, pred[t])
+            out[t] = np.minimum(q, ceiling).astype(np.float32)
         return out
