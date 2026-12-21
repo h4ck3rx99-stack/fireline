@@ -19,6 +19,7 @@ const ENTRY_ORDER = [
   "compare.js",
   "results.js",
   "quality.js",
+  "blackout.js",
   "main.js",
 ];
 
