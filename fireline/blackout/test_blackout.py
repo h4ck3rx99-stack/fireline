@@ -80,3 +80,14 @@ def test_hard_rule_future_packets_cannot_change_predictions():
     dirty, _ = pipeline.filter_predict(poisoned, scen, cut, kernel, sensor, cfg)
     for t in TARGETS:
         np.testing.assert_array_equal(clean[t], dirty[t])
+
+
+def test_resources_to_unit_types():
+    from fireline.blackout.containment import fleet, unit_types
+    from fireline.blackout.contract import Resource
+    r = [Resource("U1", (0, 0), 90, 8, 30), Resource("U5", (32, 0), 60, 14, 45)]
+    t = unit_types(r)
+    assert t["U1"].speed_cells_per_step == 9.0 and t["U1"].cooldown_steps == 3
+    assert t["U5"].capacity == 14 and t["U5"].cooldown_steps == 5      # ceil(45/10)
+    f = fleet(r)
+    assert (f[1].x, f[1].y, f[1].base) == (32, 0, (32, 0))
