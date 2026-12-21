@@ -102,6 +102,10 @@ class ParticleFilter:
         rejuvenate_ess_frac: float = 0.05,
         rejuvenate_scale: float = 0.25,
         forecast_dir_jitter_deg: float | None = None,
+        stale_after_steps: int | None = None,
+        stale_dir_sigma_deg: float = 0.0,
+        stale_speed_sigma: float = 0.0,
+        shift_prob: float = 0.0,
     ) -> None:
         n = int(N)
         self.n_particles = int(n_particles)
@@ -143,6 +147,12 @@ class ParticleFilter:
             float(wind_jitter_deg) if forecast_dir_jitter_deg is None
             else float(forecast_dir_jitter_deg)
         )
+        # Staleness-widened per-particle wind (OFF by default).
+        self.stale_after_steps = None if stale_after_steps is None else int(stale_after_steps)
+        self.stale_dir_sigma_deg = max(0.0, float(stale_dir_sigma_deg))
+        self.stale_speed_sigma = max(0.0, float(stale_speed_sigma))
+        self.shift_prob = float(np.clip(float(shift_prob), 0.0, 1.0))
+        self._stale_on = self.stale_after_steps is not None
 
         # Flat terrain arrays and per-neighbour geometry precomputed once.
         self._n = n
@@ -234,6 +244,56 @@ class ParticleFilter:
         frm = np.nan_to_num(frm, nan=0.0, posinf=0.0, neginf=0.0)
         return WindField(speed_ms=speed, from_deg=frm)
 
+    # ------------------------------------------------------------ staleness
+    @staticmethod
+    def _staleness_per_step(weather_available: pd.DataFrame | None, cutoff: int) -> list[int]:
+        """Staleness at wind steps 0..cutoff.
+
+        At step ``s`` staleness is ``s - max(event_step <= s)`` among the weather
+        rows already available by ``cutoff`` (hard rule: ``available_step <= cutoff``).
+        If no eligible weather row exists, the latest known event is treated as step 0.
+        """
+        cutoff = int(cutoff)
+        events = np.empty(0, dtype=np.int64)
+        if (
+            weather_available is not None
+            and len(weather_available) > 0
+            and "event_step" in weather_available.columns
+        ):
+            ev = pd.to_numeric(weather_available["event_step"], errors="coerce").to_numpy(
+                dtype=np.float64
+            )
+            ok = np.isfinite(ev) & (ev >= 0.0) & (ev <= cutoff)
+            if "available_step" in weather_available.columns:
+                av = pd.to_numeric(
+                    weather_available["available_step"], errors="coerce"
+                ).to_numpy(dtype=np.float64)
+                ok &= np.isfinite(av) & (av <= cutoff)
+            if ok.any():
+                events = np.unique(np.rint(ev[ok]).astype(np.int64))
+        out: list[int] = []
+        latest = 0
+        j = 0
+        for s in range(cutoff + 1):
+            while j < events.size and events[j] <= s:
+                latest = int(events[j])
+                j += 1
+            out.append(max(0, int(s) - latest))
+        return out
+
+    def _redraw_stale_wind(
+        self, rng: np.random.Generator, p_count: int
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Fresh persistent per-particle wind deviation for one stale episode."""
+        offset = rng.normal(0.0, self.stale_dir_sigma_deg, size=p_count).astype(np.float64)
+        shift = rng.random(p_count) < self.shift_prob
+        if shift.any():
+            rotation = rng.uniform(-180.0, 180.0, size=p_count)
+            offset = np.where(shift, offset + rotation, offset)
+        speed_mult = rng.lognormal(0.0, self.stale_speed_sigma, size=p_count).astype(np.float64)
+        speed_mult = np.where(np.isfinite(speed_mult) & (speed_mult > 0.0), speed_mult, 1.0)
+        return offset, speed_mult, shift
+
     # ------------------------------------------------------------ transition
     def _transition(
         self,
@@ -244,6 +304,7 @@ class ParticleFilter:
         wind_offset_deg: np.ndarray,
         kernel_mult: np.ndarray,
         rng: np.random.Generator,
+        wind_speed_mult: np.ndarray | None = None,
     ) -> tuple[np.ndarray, np.ndarray]:
         """One 10-minute spread step for every particle."""
         n = self._n
@@ -254,6 +315,8 @@ class ParticleFilter:
         # Blowing-TO vector in (east, north) components, flattened.
         base_east = (-speed * np.sin(from_rad)).reshape(-1)
         base_north = (-speed * np.cos(from_rad)).reshape(-1)
+        if wind_speed_mult is not None:
+            speed_mult_p = np.asarray(wind_speed_mult, dtype=np.float64).reshape(-1)
 
         off_rad = np.radians(wind_offset_deg.astype(np.float64))
         cos_off = np.cos(off_rad)
@@ -292,6 +355,10 @@ class ParticleFilter:
                 wind_off_s = sin_off[p_idx]
                 east_t = base_east[tgt_cell]
                 north_t = base_north[tgt_cell]
+                if wind_speed_mult is not None:
+                    sm = speed_mult_p[p_idx]
+                    east_t = east_t * sm
+                    north_t = north_t * sm
                 # Rotate blowing-TO vector clockwise by per-particle jitter.
                 w_east = east_t * wind_off_c + north_t * wind_off_s
                 w_north = north_t * wind_off_c - east_t * wind_off_s
@@ -365,6 +432,7 @@ class ParticleFilter:
         cutoff = int(cutoff)
         self._assert_available(thermal_available, cutoff, "thermal")
         self._assert_available(weather_available, cutoff, "weather")
+        staleness_per_step = self._staleness_per_step(weather_available, cutoff)
 
         rng = np.random.default_rng(self.seed)
         n = int(N)
@@ -389,6 +457,8 @@ class ParticleFilter:
         wind_offset_deg = rng.normal(0.0, self.wind_jitter_deg, size=p_count).astype(np.float64)
         log_mult = rng.normal(0.0, self.kernel_log_sigma, size=p_count).astype(np.float64)
         kernel_mult = np.exp(log_mult)
+        wind_speed_mult = np.ones(p_count, dtype=np.float64)
+        shift_hyp = np.zeros(p_count, dtype=bool)
 
         # Packets (already filtered by available(); assert above enforces the rule).
         if thermal_available is not None and len(thermal_available) > 0:
@@ -423,14 +493,30 @@ class ParticleFilter:
         resamples = 0
         rejuvenations = 0
         weights = np.full(p_count, 1.0 / p_count, dtype=np.float64)
+        stale_episode = False
 
         for t in range(cutoff + 1):
             if t > 0:
-                wind = self._get_wind(t - 1, weather_available, cutoff)
-                states, ages = self._transition(
-                    states, ages, burn_duration, wind,
-                    wind_offset_deg, kernel_mult, rng,
-                )
+                wind_step = t - 1
+                if self._stale_on:
+                    is_stale = staleness_per_step[wind_step] > self.stale_after_steps
+                    if is_stale and not stale_episode:
+                        wind_offset_deg, wind_speed_mult, shift_hyp = self._redraw_stale_wind(
+                            rng, p_count
+                        )
+                    stale_episode = is_stale
+                wind = self._get_wind(wind_step, weather_available, cutoff)
+                if self._stale_on:
+                    states, ages = self._transition(
+                        states, ages, burn_duration, wind,
+                        wind_offset_deg, kernel_mult, rng,
+                        wind_speed_mult=wind_speed_mult,
+                    )
+                else:
+                    states, ages = self._transition(
+                        states, ages, burn_duration, wind,
+                        wind_offset_deg, kernel_mult, rng,
+                    )
 
             idxs = step_to_idx.get(t)
             if idxs:
@@ -455,23 +541,45 @@ class ParticleFilter:
                 wind_offset_deg = wind_offset_deg[idx]
                 log_mult = log_mult[idx]
                 kernel_mult = kernel_mult[idx]
+                wind_speed_mult = wind_speed_mult[idx]
+                shift_hyp = shift_hyp[idx]
                 logw[:] = 0.0
                 weights = np.full(p_count, 1.0 / p_count, dtype=np.float64)
                 resamples += 1
                 if ess < p_count * self.rejuvenate_ess_frac:
                     scale = self.rejuvenate_scale
+                    dir_sigma = self.wind_jitter_deg
+                    if self._stale_on:
+                        dir_sigma = max(dir_sigma, self.stale_dir_sigma_deg)
                     wind_offset_deg = wind_offset_deg + rng.normal(
-                        0.0, self.wind_jitter_deg * scale, size=p_count
+                        0.0, dir_sigma * scale, size=p_count
                     )
                     log_mult = np.clip(
                         log_mult + rng.normal(0.0, self.kernel_log_sigma * scale, size=p_count),
                         -4.0, 4.0,
                     )
                     kernel_mult = np.exp(log_mult)
+                    if self._stale_on and self.stale_speed_sigma > 0.0:
+                        wind_speed_mult = wind_speed_mult * np.exp(
+                            rng.normal(
+                                0.0, self.stale_speed_sigma * scale, size=p_count
+                            )
+                        )
                     rejuvenations += 1
+
+        if self._stale_on:
+            is_stale = staleness_per_step[cutoff] > self.stale_after_steps
+            if is_stale and not stale_episode:
+                wind_offset_deg, wind_speed_mult, shift_hyp = self._redraw_stale_wind(
+                    rng, p_count
+                )
+            stale_episode = is_stale
 
         final_weights = _normalise_log(logw)
         last_wind = self._get_wind(cutoff, weather_available, cutoff)
+        shift_share = float(np.mean(shift_hyp.astype(np.float64))) if p_count else 0.0
+        shift_share_weighted = float(np.sum(final_weights * shift_hyp.astype(np.float64)))
+        mean_abs_offset = float(np.sum(final_weights * np.abs(wind_offset_deg)))
 
         diagnostics: dict[str, Any] = {
             "ess": ess_per_step,
@@ -485,7 +593,13 @@ class ParticleFilter:
             "burn_duration": burn_duration.copy(),
             "burn_duration_mean": float(np.mean(burn_duration)),
             "wind_offset_deg": wind_offset_deg.copy(),
+            "wind_speed_mult": wind_speed_mult.copy(),
+            "shift_hypothesis": shift_hyp.copy(),
             "kernel_multiplier": kernel_mult.copy(),
+            "staleness_per_step": [int(v) for v in staleness_per_step],
+            "stale_shift_share": shift_share,
+            "stale_shift_share_weighted": shift_share_weighted,
+            "mean_abs_wind_offset_deg": mean_abs_offset,
             "last_wind": {
                 "speed_ms": last_wind.speed_ms.copy(),
                 "from_deg": last_wind.from_deg.copy(),
@@ -499,6 +613,10 @@ class ParticleFilter:
                 "max_step_loglik": self.max_step_loglik,
                 "resample_ess_frac": self.resample_ess_frac,
                 "rejuvenate_ess_frac": self.rejuvenate_ess_frac,
+                "stale_after_steps": self.stale_after_steps,
+                "stale_dir_sigma_deg": self.stale_dir_sigma_deg,
+                "stale_speed_sigma": self.stale_speed_sigma,
+                "shift_prob": self.shift_prob,
             },
         }
         return Posterior(
@@ -562,6 +680,13 @@ class ParticleFilter:
         if kernel_mult is None or len(kernel_mult) != p_count:
             kernel_mult = np.ones(p_count, dtype=np.float64)
         kernel_mult = np.asarray(kernel_mult, dtype=np.float64).copy()
+        wind_speed_mult = diag.get("wind_speed_mult")
+        if wind_speed_mult is None or len(wind_speed_mult) != p_count:
+            wind_speed_mult = np.ones(p_count, dtype=np.float64)
+        wind_speed_mult = np.asarray(wind_speed_mult, dtype=np.float64).copy()
+        wind_speed_mult = np.where(
+            np.isfinite(wind_speed_mult) & (wind_speed_mult > 0.0), wind_speed_mult, 1.0
+        )
 
         affected0 = states0 != UNBURNT
         p_burning = np.tensordot(
@@ -579,14 +704,23 @@ class ParticleFilter:
         states = states0.copy()
         max_h = max(horizons) if horizons else 0
         for step in range(1, max_h + 1):
-            # Hold the last wind field; add fresh per-particle direction noise.
-            step_offset = base_offset + rng.normal(
-                0.0, self.forecast_dir_jitter_deg, size=p_count
-            )
-            states, ages = self._transition(
-                states, ages, burn_duration, wind,
-                step_offset, kernel_mult, rng,
-            )
+            # Hold the last wind field.  Feature off: add fresh per-particle direction
+            # noise as before.  Feature on: keep each particle's persistent deviation.
+            if self._stale_on:
+                step_offset = base_offset
+                states, ages = self._transition(
+                    states, ages, burn_duration, wind,
+                    step_offset, kernel_mult, rng,
+                    wind_speed_mult=wind_speed_mult,
+                )
+            else:
+                step_offset = base_offset + rng.normal(
+                    0.0, self.forecast_dir_jitter_deg, size=p_count
+                )
+                states, ages = self._transition(
+                    states, ages, burn_duration, wind,
+                    step_offset, kernel_mult, rng,
+                )
             if step in horizons_set:
                 newly = (~affected0) & (states != UNBURNT)
                 new_masks[step] = np.tensordot(weights, newly.astype(np.float64), axes=(0, 0))

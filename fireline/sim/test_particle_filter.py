@@ -1,6 +1,8 @@
 """Tests for the BLACKOUT particle filter (fireline.sim.particle_filter)."""
 from __future__ import annotations
 
+import hashlib
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -521,6 +523,227 @@ def test_kernel_statistically_consistent_with_particle_filter_forecast():
     assert rel < 0.06, (
         f"kernel_run mean affected {k_mean:.2f} differs from ParticleFilter.forecast "
         f"{pf_mean:.2f} by {rel:.1%}"
+    )
+
+
+# ------------------------------------------------- stale-widened particle wind
+def _digest_run(weather: pd.DataFrame | None = None, **extra) -> str:
+    terrain = make_terrain(21)
+    wfn = lambda step: constant_wind(step, 6.0, 270.0)
+    cutoff = 14
+    packets = _synthetic_packets(
+        terrain, wfn, cutoff=cutoff, n_aff=40, n_bg=40, noise=0.15,
+    )
+    pf = ParticleFilter(
+        terrain, StubKernel(), StubSensor(), (31, 31),
+        n_particles=80, seed=17, wind_fn=wfn, burn_mean_steps=8.0, **extra,
+    )
+    post = pf.run(packets, pd.DataFrame() if weather is None else weather, cutoff)
+    fc = pf.forecast(post, pd.DataFrame(), (3, 6), seed=5)
+    h = hashlib.sha256()
+    for arr in (
+        post.states, post.burn_age, post.weights,
+        post.diagnostics["wind_offset_deg"], post.diagnostics["burn_duration"],
+        post.diagnostics["kernel_multiplier"],
+        fc["p_burning_now"], fc["p_affected_now"],
+        fc["p_new_affected_3"], fc["p_new_affected_6"],
+    ):
+        h.update(np.ascontiguousarray(arr).tobytes())
+    return h.hexdigest()
+
+
+def test_stale_wind_defaults_reproduce_round2_outputs_exactly():
+    expected = "0c448fb68519a6369594e4b400cc6945b286a9dc4ea9aaa1e2f178fa4abef372"
+    assert _digest_run() == expected
+    # Explicit neutral/new params are still OFF and bit-identical.
+    assert _digest_run(
+        stale_after_steps=None, stale_dir_sigma_deg=0.0,
+        stale_speed_sigma=0.0, shift_prob=0.0,
+    ) == expected
+
+
+def _wind_shift_scenario():
+    """Synthetic truth: wind rotates 120 deg at step 15; weather packets lag 10 steps."""
+    terrain = make_terrain(31)
+    n = int(N)
+    cutoff, lag, shift_step, speed, burn = 24, 10, 15, 6.0, 8.0
+
+    def true_from(step: int) -> float:
+        return 270.0 if step < shift_step else 30.0  # 270 + 120 deg
+
+    truth_pf = ParticleFilter(
+        terrain, StubKernel(), StubSensor(), (31, 31),
+        n_particles=1, seed=11,
+        wind_fn=lambda s: constant_wind(s, speed, true_from(s)),
+        wind_jitter_deg=0.0, kernel_log_sigma=0.0, burn_cv=0.0,
+        burn_mean_steps=burn,
+    )
+    st = np.zeros((1, n, n), dtype=np.uint8)
+    ag = np.full((1, n, n), -1, dtype=np.int16)
+    st[:, 31, 31] = BURNING
+    ag[:, 31, 31] = 0
+    dur = np.array([int(burn)], dtype=np.int32)
+    rngt = np.random.default_rng(123)
+    history = [st[0].copy()]
+    for t in range(1, cutoff + 1):
+        st, ag = truth_pf._transition(
+            st, ag, dur, constant_wind(t - 1, speed, true_from(t - 1)),
+            np.zeros(1), np.ones(1), rngt,
+        )
+        history.append(st[0].copy())
+
+    # Noisy thermal packets around the true fire + background.
+    rng = np.random.default_rng(5)
+    rows = []
+    means = {0: 0.0, 1: 0.85, 2: 0.55}
+    for step in range(4, cutoff + 1):
+        truth = history[step]
+        ay, ax = np.nonzero(truth != UNBURNT)
+        samples = []
+        if len(ax) > 0:
+            k = min(64, len(ax))
+            pick = rng.choice(len(ax), size=k, replace=False)
+            samples.extend(zip(ay[pick], ax[pick]))
+        by = rng.integers(0, n, size=20)
+        bx = rng.integers(0, n, size=20)
+        samples.extend(zip(by, bx))
+        for y, x in samples:
+            y, x = int(y), int(x)
+            if not terrain.burnable[y, x]:
+                continue
+            val = float(np.clip(
+                means[int(truth[y, x])] + rng.normal(0.0, 0.12), 0.0, 1.0
+            ))
+            rows.append({
+                "scenario_id": "SYN", "packet_id": f"P{len(rows):05d}",
+                "source_id": "STUB", "x": x, "y": y,
+                "event_step": step, "available_step": step,
+                "value": val, "quality_hint": 0.8,
+            })
+    thermal = make_thermal(rows)
+
+    wrows = [{
+        "scenario_id": "SYN", "packet_id": f"W{s:03d}", "station_id": "S1",
+        "x_m": 0.0, "y_m": 0.0, "event_step": s,
+        "available_step": s + lag, "wind_speed_ms": speed,
+        "wind_from_deg": true_from(s), "temp_c": 25.0, "rh_pct": 40.0,
+    } for s in range(cutoff + 1)]
+    weather_all = pd.DataFrame(wrows)
+    # Hard rule: only packets available by the cutoff.
+    weather = weather_all[weather_all["available_step"] <= cutoff].reset_index(drop=True)
+
+    def wind_fn(step: int):
+        sub = weather[weather["event_step"] <= step]
+        if len(sub) == 0:
+            return constant_wind(step, 0.0, 270.0)
+        row = sub.sort_values("event_step").iloc[-1]
+        return constant_wind(step, float(row["wind_speed_ms"]), float(row["wind_from_deg"]))
+
+    truth_aff = (history[cutoff] != UNBURNT).astype(np.float64)
+    return terrain, thermal, weather, wind_fn, truth_aff, cutoff, burn
+
+
+def test_stale_wind_improves_brier_after_lagged_shift_and_is_deterministic():
+    terrain, thermal, weather, wind_fn, truth_aff, cutoff, burn = _wind_shift_scenario()
+    common = dict(
+        terrain=terrain, kernel=StubKernel(), sensor=StubSensor(),
+        ignition_xy=(31, 31), n_particles=300, seed=42, wind_fn=wind_fn,
+        burn_mean_steps=burn,
+    )
+    off = ParticleFilter(**common)
+    post_off = off.run(thermal, weather, cutoff)
+    fc_off = off.forecast(post_off, weather, (3, 6), seed=0)
+    brier_off = float(np.mean(
+        (fc_off["p_affected_now"].astype(np.float64) - truth_aff) ** 2
+    ))
+
+    stale_kw = dict(
+        stale_after_steps=1, stale_dir_sigma_deg=25.0,
+        stale_speed_sigma=0.35, shift_prob=0.8,
+    )
+    on_a = ParticleFilter(**common, **stale_kw)
+    post_a = on_a.run(thermal, weather, cutoff)
+    fc_a = on_a.forecast(post_a, weather, (3, 6), seed=0)
+    brier_a = float(np.mean(
+        (fc_a["p_affected_now"].astype(np.float64) - truth_aff) ** 2
+    ))
+    assert brier_a < brier_off * 0.95, (
+        f"stale-widened wind should improve Brier: on={brier_a:.5f} off={brier_off:.5f}"
+    )
+
+    # Deterministic given seed.
+    on_b = ParticleFilter(**common, **stale_kw)
+    post_b = on_b.run(thermal, weather, cutoff)
+    fc_b = on_b.forecast(post_b, weather, (3, 6), seed=0)
+    assert np.array_equal(post_a.states, post_b.states)
+    assert np.array_equal(post_a.weights, post_b.weights)
+    for key in TARGETS:
+        assert np.array_equal(fc_a[key], fc_b[key])
+
+    diag = post_a.diagnostics
+    assert diag["staleness_per_step"] == [max(0, s - 14) for s in range(cutoff + 1)]
+    assert 0.0 < diag["stale_shift_share"] <= 1.0
+    assert diag["mean_abs_wind_offset_deg"] > 2.0 * post_off.diagnostics[
+        "mean_abs_wind_offset_deg"
+    ]
+    assert np.var(diag["wind_speed_mult"]) > 0.0
+    assert diag["params"]["stale_after_steps"] == 1
+    assert diag["params"]["shift_prob"] == 0.8
+    # Neutral diagnostics when off.
+    assert post_off.diagnostics["stale_shift_share"] == 0.0
+    assert np.all(post_off.diagnostics["wind_speed_mult"] == 1.0)
+
+
+def test_forecast_uses_persistent_particle_wind_deviation_when_on():
+    from fireline.blackout.contract import Posterior
+
+    terrain = make_terrain(32)
+    n = int(N)
+    p_count = 60
+    states = np.zeros((p_count, n, n), dtype=np.uint8)
+    ages = np.full((p_count, n, n), -1, dtype=np.int16)
+    states[:, 31, 31] = BURNING
+    ages[:, 31, 31] = 0
+    base_diag = {
+        "burn_duration": np.full(p_count, 6, dtype=np.int32),
+        "kernel_multiplier": np.ones(p_count, dtype=np.float64),
+        "last_wind": {
+            "speed_ms": np.full((n, n), 6.0, dtype=np.float32),
+            "from_deg": np.full((n, n), 270.0, dtype=np.float32),
+        },
+    }
+    pf = ParticleFilter(
+        terrain, StubKernel(), StubSensor(), (31, 31),
+        n_particles=p_count, seed=0,
+        wind_fn=lambda s: constant_wind(s, 6.0, 270.0),
+        stale_after_steps=1, stale_dir_sigma_deg=10.0,
+        wind_jitter_deg=0.0, kernel_log_sigma=0.0, burn_cv=0.0,
+        burn_mean_steps=6.0, forecast_dir_jitter_deg=0.0,
+    )
+
+    def fc(offsets, speed_mults):
+        post = Posterior(
+            cutoff=0, states=states, burn_age=ages,
+            weights=np.full(p_count, 1.0 / p_count, dtype=np.float64),
+            diagnostics={
+                **base_diag,
+                "wind_offset_deg": np.full(p_count, float(offsets), dtype=np.float64),
+                "wind_speed_mult": np.full(p_count, float(speed_mults), dtype=np.float64),
+            },
+        )
+        return pf.forecast(post, pd.DataFrame(), (3, 6), seed=0)
+
+    east = fc(0.0, 1.0)["p_new_affected_6"]
+    west = fc(180.0, 1.0)["p_new_affected_6"]
+    yy, xx = np.nonzero(east > 0.01)
+    assert float(np.mean(xx - 31)) > 0.5, "offset 0 must keep the held west wind (push east)"
+    yy, xx = np.nonzero(west > 0.01)
+    assert float(np.mean(xx - 31)) < -0.5, "offset 180 must reverse the held wind (push west)"
+
+    weak = fc(0.0, 0.25)["p_new_affected_6"]
+    strong = fc(0.0, 2.0)["p_new_affected_6"]
+    assert float(strong.sum()) > float(weak.sum()) * 1.2, (
+        "forecast must apply each particle's persistent wind speed multiplier"
     )
 
 
