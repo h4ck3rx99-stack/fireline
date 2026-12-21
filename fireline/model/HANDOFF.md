@@ -175,7 +175,7 @@ scikit-learn, lightgbm). All fits are deterministic (`seed=0`).
 ## How to run
 
 ```bash
-python -m fireline.model.blackout_ml --raw C:/ootyhacks/fireline/data/raw_twist
+python -m fireline.model.blackout_ml --raw data/raw_twist
 python -m pytest fireline/model/test_blackout_ml.py -q
 ```
 

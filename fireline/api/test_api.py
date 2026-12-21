@@ -210,3 +210,20 @@ def test_summary_wind_follows_labelled_wind_shift():
     assert wind("steady", ws["at_step"] + 1) == early
     assert base["wind_dir_deg"] in early.values() and base["wind_speed_ms"] in early.values()
     assert ws["wind_dir_deg"] in late.values() and ws["wind_speed_ms"] in late.values()
+
+
+def test_list_runs_cache_sees_changed_replay(tmp_path):
+    """The summary cache must notice a rewritten replay and must not leak caller mutations."""
+    import json
+    import os
+    from fireline.api.storage import list_runs
+    p = tmp_path / "r1" / "replay.json"
+    p.parent.mkdir()
+    p.write_text(json.dumps({"meta": {"seed": 1}, "frames": [], "metrics": {"burned_area_ha": 1.0}}))
+    first = list_runs(tmp_path)
+    first[0]["run_id"] = "mutated"
+    assert list_runs(tmp_path)[0]["run_id"] == "r1"
+    before = json.dumps(list_runs(tmp_path)[0], sort_keys=True, default=str)
+    p.write_text(json.dumps({"meta": {"seed": 1}, "frames": [], "metrics": {"burned_area_ha": 22.0}}))
+    os.utime(p, ns=(p.stat().st_mtime_ns + 10**9, p.stat().st_mtime_ns + 10**9))
+    assert json.dumps(list_runs(tmp_path)[0], sort_keys=True, default=str) != before

@@ -38,7 +38,8 @@ map tiles).
 our simulator as a tool; responses are cached and fall back to a template. Adaptive Data provides
 quality scores for our training data. The offline commander is a Qwen3.5-2B LoRA trained with
 AutoScientist (r2; platform win rate 0.245). It outputs JSON plans only, so its JSON is kept out of
-SITREP text (template offline) and it never decides unit moves. On 50 held-out situations it got
+SITREP text (template offline) and it never decides unit moves. It is off by default and loads only
+with `FIRELINE_COMMANDER=1`. On 50 held-out situations it got
 3 of 15 real optimiser assignments exactly right and left 9 units idle. A planned r3 retrain on
 deployment-heavy data was skipped; r2 remains the offline commander model.
 

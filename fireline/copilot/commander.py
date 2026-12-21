@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from typing import Any, Callable
 
@@ -142,11 +143,20 @@ def _wind_from_text(question: str) -> tuple[float, float] | None:
     return direction, speed
 
 
+def commander_enabled() -> bool:
+    """Opt-in switch for the local Adaption-trained model (default off)."""
+    return os.environ.get("FIRELINE_COMMANDER", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 class IncidentCommander:
     def __init__(self, gateway: AdaptionGateway | None = None,
                  local_commander: LocalCommander | None = None):
         self.gateway = gateway or AdaptionGateway()
-        self.local_commander = local_commander or LocalCommander()
+        # The 2B offline commander is OFF unless FIRELINE_COMMANDER=1: it takes ~20-50 s to load
+        # and its JSON plans are never shown in the SITREP, so the template answers directly.
+        if local_commander is None and commander_enabled():
+            local_commander = LocalCommander()
+        self.local_commander = local_commander
 
     def _generate(self, prompt: str, instructions: str, fallback: str,
                   max_output_tokens: int) -> tuple[str, str]:
@@ -162,6 +172,8 @@ class IncidentCommander:
         """Offline commander (Adaption-trained r2) output is a JSON assignment plan, not prose.
         Decision: it never reaches SITREP / answer text; JSON output -> None so the gateway falls
         through to cache, then the template. Unit moves always come from the optimiser."""
+        if self.local_commander is None:
+            return None
         text = self.local_commander.generate(prompt, instructions, *args, **kwargs)
         if text is None or text.lstrip().startswith(("{", "[")):
             return None

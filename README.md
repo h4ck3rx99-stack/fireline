@@ -82,7 +82,25 @@ predictions must not change. It needs `data/raw_twist/` and is skipped without i
 - **Offline commander:** a Qwen3.5-2B LoRA trained with Adaption AutoScientist (run r2, platform
   win rate 0.245) is the offline commander model. It outputs JSON assignment plans only, so by
   design its JSON never reaches the SITREP (template text is used offline) and it never decides
-  unit moves; the optimiser does. A planned r3 retrain was skipped.
+  unit moves; the optimiser does. It is **off by default**; `FIRELINE_COMMANDER=1` loads it (needs
+  `fireline/copilot/requirements-local.txt`, the weights and ideally a GPU). A planned r3 retrain was skipped.
+
+## Data sources and attribution
+
+- **Active fire detections:** NASA FIRMS (VIIRS 375 m). We acknowledge the use of data from NASA's
+  Fire Information for Resource Management System (FIRMS) (https://earthdata.nasa.gov/firms), part
+  of NASA's Earth Science Data and Information System (ESDIS).
+- **Elevation:** Copernicus DEM GLO-30. © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH
+  2014-2018, provided under COPERNICUS by the European Union and ESA; all rights reserved.
+- **Land cover:** ESA WorldCover 10 m 2021, © ESA WorldCover project / contains modified Copernicus
+  Sentinel data (2021) processed by the ESA WorldCover consortium. CC BY 4.0
+  (https://creativecommons.org/licenses/by/4.0/).
+- **Weather:** Weather data by Open-Meteo.com (https://open-meteo.com/). CC BY 4.0.
+- **THE BLACKOUT:** the files expected in `data/raw_twist/` are the organisers' Ooty Hacks dataset.
+  They are not in this repo; `outputs/blackout/` contains results derived from them.
+
+We resampled the elevation, land-cover and weather data onto our 100 m grid and 10-minute steps,
+and derived slope, aspect and fuel from them.
 
 ## Layout
 

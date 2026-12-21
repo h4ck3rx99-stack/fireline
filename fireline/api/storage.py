@@ -1,6 +1,7 @@
 """Safe filesystem storage for replay JSON, cleaning reports, and eval summaries."""
 from __future__ import annotations
 
+import copy
 import json
 import re
 from pathlib import Path
@@ -70,14 +71,25 @@ def _candidate_replay_files(runs_dir: Path) -> list[tuple[str, Path]]:
     return found
 
 
+# path -> ((mtime_ns, size), summary): replays are ~2 MB each, so don't re-parse unchanged files
+_SUMMARY_CACHE: dict[str, tuple[tuple[int, int], dict[str, Any]]] = {}
+
+
 def list_runs(runs_dir: Path = DEFAULT_RUNS_DIR) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     for run_id, path in _candidate_replay_files(runs_dir):
+        key = f"{run_id}|{path.resolve()}"
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            st = path.stat()
+            stamp = (st.st_mtime_ns, st.st_size)
+            hit = _SUMMARY_CACHE.get(key)
+            if hit is None or hit[0] != stamp:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                hit = (stamp, _replay_summary(run_id, path, data, runs_dir))
+                _SUMMARY_CACHE[key] = hit
         except (OSError, json.JSONDecodeError):
             continue
-        items.append(_replay_summary(run_id, path, data, runs_dir))
+        items.append(copy.deepcopy(hit[1]))
     # Prioritize real pipeline runs first, then simulated runs, then testworld
     def _sort_key(r: dict[str, Any]) -> tuple[int, float, str]:
         rid = r["run_id"]

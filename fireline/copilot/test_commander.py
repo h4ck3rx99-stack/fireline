@@ -107,3 +107,12 @@ def test_offline_commander_json_never_reaches_sitrep():
     except Exception:  # summary shape differs: the guard above is the contract
         return
     assert not out["sitrep"].lstrip().startswith("{")
+
+
+def test_local_commander_is_opt_in(monkeypatch):
+    from fireline.copilot.commander import IncidentCommander
+    monkeypatch.delenv("FIRELINE_COMMANDER", raising=False)
+    assert IncidentCommander().local_commander is None
+    assert IncidentCommander()._prose_only("{}", "x") is None
+    monkeypatch.setenv("FIRELINE_COMMANDER", "1")
+    assert IncidentCommander().local_commander is not None      # constructed; weights load lazily
