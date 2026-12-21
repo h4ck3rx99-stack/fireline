@@ -447,4 +447,27 @@ Stage-dependent calibrator + LOCO top-tail cap (after), EDGE 18/66 (extrapolatio
 | 0.40-0.50 | 74 | 0.443 | 0.662 |
 | 0.50-0.70 | 54 | 0.533 | 0.889 |
 <!-- BLACKOUT-SANITY:END -->
+<!-- BLACKOUT-V3:BEGIN -->
+### Optimised-v3 (bounded attempt: tuned on CAL01 only, evaluated once on BLIND)
+
+v3 = commitment with hysteresis, posterior-value targeting with a probability threshold, travel penalty, direct attack on flanks/head by default (fireline/blackout/policy_v3.py). Tuning grid on CAL01 (10 samples, dispatch 0 and 18): {'hysteresis': (0.1, 0.4), 'p_thr': (0.02, 0.1), 'travel_w': (0.25, 0.5, 1.0, 2.0, 4.0), 'fb_mult': (0.0, 0.5), 'excl_radius': (0, 1)}. Rule: min mean burned s.t. travel <= 1.2 x greedy (CAL01 only). CAL01 greedy 2375 ha / 70.1 km; selected {'hysteresis': 0.4, 'p_thr': 0.02, 'travel_w': 4.0, 'fb_mult': 0.0, 'excl_radius': 0} -> 2199 ha / 72.8 km. BLIND evaluated ONCE, n = 30, same samples/seeds as above.
+
+| scenario | dispatch | burned ha: greedy | current optimised | v3 | travel km: greedy | current | v3 |
+|---|---|---|---|---|---|---|---|
+| BLIND01 | 0 | 2140 | 1878 | 2360 | 66.8 | 137.2 | 75.6 |
+| BLIND01 | 18 | 2788 | 2819 | 2821 | 64.8 | 167.5 | 78.7 |
+| BLIND02 | 0 | 2198 | 2421 | 2316 | 78.2 | 200.8 | 85.7 |
+| BLIND02 | 18 | 2917 | 2928 | 2906 | 65.0 | 165.1 | 77.2 |
+
+Paired differences in burned ha (negative = v3 burns less), mean [95% CI]:
+
+| scenario | dispatch | v3 - greedy | v3 - current optimised | v3 - no units | v3 travel - greedy travel (km) |
+|---|---|---|---|---|---|
+| BLIND01 | 0 | +219 [-157, +596] | +482 [+77, +886] | -782 [-1209, -356] | +8.7 [+0.9, +16.5] |
+| BLIND01 | 18 | +33 [-12, +77] | +1 [-49, +51] | -13 [-70, +44] | +13.9 [+10.3, +17.5] |
+| BLIND02 | 0 | +118 [-112, +349] | -104 [-238, +29] | -421 [-666, -175] | +7.5 [+2.1, +13.0] |
+| BLIND02 | 18 | -11 [-58, +36] | -23 [-66, +20] | -38 [-84, +7] | +12.2 [+9.2, +15.2] |
+
+**Verdict:** **v3 is not better than greedy** (no row where it is significantly better without a significant loss elsewhere). The honest statement above stands: no optimiser advantage claimed on the Blackout; no further iteration on BLIND results.
+<!-- BLACKOUT-V3:END -->
 <!-- BLACKOUT:END -->
