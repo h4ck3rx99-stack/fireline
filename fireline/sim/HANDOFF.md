@@ -301,3 +301,103 @@ and call `search(events, grid, ...)` directly.
 - The sim has no diurnal fuel-moisture model; `fuel_moisture` and `weather.rain_mm` are taken as
   given each step. Grid edge is a hard boundary (no spread from outside). Only canonical
   `FuelClass` values 0..5 are supported.
+
+---
+
+## BLACKOUT particle filter (`fireline/sim/particle_filter.py`)
+
+Implements `fireline.blackout.contract.ParticleFilterAPI` (`run()` -> `Posterior`,
+`forecast()` -> four `(64, 64)` float32 target maps). Owned files: `particle_filter.py`,
+`test_particle_filter.py`, this section only.
+
+### Design
+- **Spatial convention**: arrays are `[y, x]`; **`x` increases east and `y` increases north**
+  (`x_m = x*100`, `y_m = y*100`). Meteorological `wind_from_deg` is converted to the blowing-TO
+  vector `(-sin(from), -cos(from))` in (east, north) components; `wind_toward_target_ms` is its
+  dot product with the source->target unit vector. This matches CAL01 truth drift (wind FROM
+  ~190 deg / toward ~10 deg moves the affected centroid toward +y) and is locked by a test:
+  wind FROM 270 pushes fire east, wind FROM 180 blows it toward +y.
+- **Particles**: `P` copies of `(64, 64)` `states` uint8 + `burn_age` int16. At step 0 all
+  particles have `ignition_xy=(x, y)` as `BURNING`, age 0. `burn_age` is `-1` for unburnt and
+  counts steps since ignition for burning/burnt cells.
+- **Per-particle diversity** (drawn from the seeded RNG at start of `run`):
+  - `wind_offset_deg ~ N(0, wind_jitter_deg)`, rotating that particle's wind-TO vector;
+  - `kernel_mult = exp(N(0, kernel_log_sigma))` applied to `kernel.p_ignite(...)`;
+  - `burn_duration = round(lognormal(mean=burn_mean_steps, cv=burn_cv))`, clipped >= 1.
+  A burning cell spreads on every step while burning, then becomes `BURNT` when its incremented
+  age reaches that particle's duration.
+- **Transition** (vectorised across particles): for each of 8 neighbours, burning sources look up
+  their target cell; only `UNBURNT` + `burnable` targets are passed to `kernel.p_ignite` with the
+  historical feature definitions: target `fuel_density` and `fuel_moisture`, signed source->target
+  `slope_deg = degrees(atan((elev_t - elev_s) / dist))` (uphill positive), `wind_toward_target_ms`,
+  and `distance_m` (100 or 141.42). Multiple burning neighbours combine as
+  `p_any = 1 - prod(1 - p_k)` via `log1p` accumulation, with one uniform draw per candidate
+  cell/particle/step. No wrap-around at grid edges.
+- **Assimilation**: `run()` asserts `available_step <= cutoff` on BOTH thermal and weather inputs
+  before doing anything. Thermal packets (already filtered by `available()`) are grouped by
+  `event_step`; at each step `t` the stored particle states at each packet's `(y, x)` are scored
+  with `sensor.loglik(packets, now_step=cutoff)` (computed once, passing the cutoff age). Log-weight
+  increments are tempered (`loglik_temper`) and clipped to `±max_step_loglik` per step. Weights are
+  normalised stably; `ESS` is recorded per step. Systematic resampling when `ESS < P/2`; if
+  `ESS < rejuvenate_ess_frac * P` the resampled particles' model diversity parameters (wind offset,
+  log kernel multiplier) are perturbed so future spread does not collapse to one trajectory.
+  Late packets are still applied against the particle state at their `event_step`, not at arrival.
+- **Forecast**: uses weighted cutoff states for `p_burning_now` / `p_affected_now`; rolls the
+  posterior particles forward with the last held `WindField` (`wind_fn(cutoff)`) plus fresh
+  per-particle direction noise and the stored durations/multipliers. For each horizon `h`,
+  `p_new_affected_h` is the weighted frequency of cells that were `UNBURNT` at cutoff and are
+  `BURNING`/`BURNT` at `cutoff+h` (particle-wise, so automatically 0 where `p_affected_now == 1`).
+  Non-burnable cells are forced to 0; all maps clipped to `[0, 1]` float32. Results are
+  deterministic given `run(seed=self.seed)` and `forecast(seed=...)`.
+- **Constructor extras** (all keyword-only after the contract args):
+  `wind_fn=None, burn_mean_steps=8.0, burn_cv=0.25, wind_jitter_deg=12.0,
+  kernel_log_sigma=0.25, loglik_temper=0.5, max_step_loglik=25.0,
+  resample_ess_frac=0.5, rejuvenate_ess_frac=0.05, rejuvenate_scale=0.25,
+  forecast_dir_jitter_deg=None`.
+  `wind_fn(step) -> WindField` is the lead's hook for
+  `data.blackout.wind_field(weather_available, step)`; if omitted, a constant domain-mean wind
+  from the latest available weather packet is used as a fallback.
+- **Posterior diagnostics** include: `ess` / `ess_per_step` (list length `cutoff+1`),
+  `resamples` / `resample_count`, `rejuvenations`, `n_packets`, `burn_duration`,
+  `burn_duration_mean`, `wind_offset_deg`, `kernel_multiplier`, `last_wind` (held field used by
+  `forecast`), and `params`.
+
+### How to run
+```bash
+python -m pytest -q fireline/sim/test_particle_filter.py   # 7 passed (~2 s)
+python -m fireline.sim.particle_filter                     # synthetic smoke (~0.3 s)
+```
+
+### Numbers / timing (synthetic stubs, this machine)
+- `P=300`, `64x64`, `72` steps, stub logistic kernel + constant wind + **no packets**:
+  `run()` **~1.9 s**, `forecast(horizons=(3,6))` **~0.24 s** (target was < 30 s).
+  The fast path precomputes per-neighbour slope grids, scans burning cells once per step, and
+  only calls the kernel on active source->target pairs.
+- Synthetic smoke (`P=120`, 24 steps, 4 observation steps): ~0.3 s, resamples 3.
+- Synthetic truth Brier test (`cutoff=18`, `P=120`, 2649 noisy thermal packets across dense
+  samples, stub sensor Gaussian per state, true state deterministic):
+  **filter Brier `p_affected_now` = 0.00452 vs no-assimilation prior = 0.00496** (mass 67.7 vs
+  truth-affecting ~71 cells; prior mass 55.7). Also tested: deterministic repeats, west wind
+  pushes east, forecast bounds/non-burnable/new-affected rule, late `available_step` assertion
+  on thermal and weather, late-but-arrived packet applied, burn-duration parameter shifts
+  burning vs affected.
+
+### Known gaps / notes
+- Data/ML worker modules (`fireline.data.blackout`, `fireline.model.blackout_ml`, real
+  `SpreadKernel`/`SensorModel`) were not present in this worktree yet, so all tests and the smoke
+  run use synthetic terrain + stub kernel/sensor per the brief. Once they land, switch the smoke
+  to `load_blackout()` + fitted kernel/sensor + `wind_fn` and tune `burn_mean_steps` on CAL01
+  (e.g. aim for `burning_now/affected_now` ~ 94/170 at cutoff 18 and ~398/2920 at cutoff 66).
+- `burn_mean_steps` default 8 is a placeholder from the historical model; CAL01 tuning is
+  expected. `burn_cv`, `wind_jitter_deg`, `kernel_log_sigma` and `loglik_temper` are likewise
+  exposed tuning knobs, not yet fit to CAL01.
+- Packet likelihoods are accumulated at `event_step` using states from the filtered trajectory;
+  this is a retrospective update at each cutoff (only packets with `available_step <= cutoff`
+  are ever read). If a real `SensorModel` produces very sharp log-likelihoods, lower
+  `loglik_temper` or `max_step_loglik`; collapse triggers parameter rejuvenation only (no
+  state-cell repair).
+- Fallback wind (no `wind_fn`) is domain-mean constant, not spatial IDW; the lead should wire
+  `wind_fn` for real runs.
+- Timing scales with burning-cell count and kernel call width; with a LightGBM `SpreadKernel`
+  the per-step active-pair predictions may be slower than the stub — measure on CAL01 and
+  consider raising the number of samples per kernel call or lowering `n_particles` if needed.
