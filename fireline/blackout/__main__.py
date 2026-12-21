@@ -30,7 +30,7 @@ def _packets(data, scen: str, cutoff: int, sensor=None) -> list[dict]:
     for r in th.itertuples(index=False):
         out.append({"x": int(r.x), "y": int(r.y), "source_id": str(r.source_id),
                     "value": round(float(r.value), 3), "age_steps": int(cutoff - r.event_step),
-                    "weight": 1.0})
+                    "weight": round(6.0 / (6.0 + max(0, int(cutoff - r.event_step))), 3)})  # sensor age decay
     return out
 
 
@@ -62,7 +62,12 @@ def dashboard(data, scen: str, preds: dict, posts: dict, cont: dict | None,
            "units": [{"unit_id": r.unit_id, "x": r.start_xy[0], "y": r.start_xy[1]}
                      for r in data.resources],
            "checkpoints": cps,
-           "containment": {str(c): v["summary"] for c, v in (cont or {}).items()}}
+           # UI reads a flat {policy: {metric: mean}}: use the earliest evaluated cutoff;
+           # full mean/CI per cutoff stays in containment_by_cutoff.
+           "containment": ({p: {k: v[0] for k, v in m.items()}
+                            for p, m in cont[min(cont)]["summary"].items()} if cont else {}),
+           "containment_cutoff": min(cont) if cont else None,
+           "containment_by_cutoff": {str(c): v["summary"] for c, v in (cont or {}).items()}}
     if scores is not None:
         s = scores[scores["model"] == "filter_calibrated"]
         out["scores"] = {t: {str(int(r.cutoff)): {"brier": r.brier, "logloss": r.logloss,

@@ -1,0 +1,682 @@
+{
+ "BLIND01": {
+  "18": {
+   "summary": {
+    "no_intervention": {
+     "burned_area_ha": [
+      1244.3,
+      1182.4390946192332,
+      1306.1609053807667
+     ],
+     "containment_time_min": [
+      360.0,
+      360.0,
+      360.0
+     ],
+     "contained": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "total_travel_km": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "resources_used": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "greedy": {
+     "burned_area_ha": [
+      1220.35,
+      1158.811556755464,
+      1281.888443244536
+     ],
+     "containment_time_min": [
+      360.0,
+      360.0,
+      360.0
+     ],
+     "contained": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "total_travel_km": [
+      44.11321569048919,
+      42.09261255216152,
+      46.133818828816864
+     ],
+     "resources_used": [
+      40.35,
+      38.71970954995978,
+      41.98029045004022
+     ]
+    },
+    "optimised": {
+     "burned_area_ha": [
+      1229.65,
+      1168.3036874638985,
+      1290.9963125361016
+     ],
+     "containment_time_min": [
+      360.0,
+      360.0,
+      360.0
+     ],
+     "contained": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "total_travel_km": [
+      96.78372972731499,
+      93.02891960905258,
+      100.5385398455774
+     ],
+     "resources_used": [
+      32.45,
+      31.42603815794063,
+      33.473961842059374
+     ]
+    }
+   },
+   "plans": {
+    "greedy": [
+     {
+      "unit_id": "U1",
+      "action": "direct_attack",
+      "x": 20,
+      "y": 23
+     },
+     {
+      "unit_id": "U2",
+      "action": "direct_attack",
+      "x": 36,
+      "y": 26
+     },
+     {
+      "unit_id": "U3",
+      "action": "direct_attack",
+      "x": 23,
+      "y": 35
+     },
+     {
+      "unit_id": "U4",
+      "action": "direct_attack",
+      "x": 32,
+      "y": 32
+     },
+     {
+      "unit_id": "U5",
+      "action": "direct_attack",
+      "x": 25,
+      "y": 22
+     },
+     {
+      "unit_id": "U6",
+      "action": "direct_attack",
+      "x": 20,
+      "y": 23
+     }
+    ],
+    "optimised": [
+     {
+      "unit_id": "U1",
+      "action": "direct_attack",
+      "x": 20,
+      "y": 23
+     },
+     {
+      "unit_id": "U2",
+      "action": "direct_attack",
+      "x": 35,
+      "y": 31
+     },
+     {
+      "unit_id": "U3",
+      "action": "direct_attack",
+      "x": 25,
+      "y": 35
+     },
+     {
+      "unit_id": "U4",
+      "action": "direct_attack",
+      "x": 29,
+      "y": 35
+     },
+     {
+      "unit_id": "U5",
+      "action": "direct_attack",
+      "x": 26,
+      "y": 22
+     },
+     {
+      "unit_id": "U6",
+      "action": "direct_attack",
+      "x": 23,
+      "y": 35
+     }
+    ]
+   },
+   "n_samples": 20,
+   "horizon_steps": 36,
+   "wind": {
+    "speed_ms": 8.095852851867676,
+    "from_deg": 76.51374816894531
+   }
+  },
+  "42": {
+   "summary": {
+    "no_intervention": {
+     "burned_area_ha": [
+      2475.35,
+      2392.292584454397,
+      2558.407415545603
+     ],
+     "containment_time_min": [
+      360.0,
+      360.0,
+      360.0
+     ],
+     "contained": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "total_travel_km": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "resources_used": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "greedy": {
+     "burned_area_ha": [
+      2447.6,
+      2363.004071671527,
+      2532.1959283284727
+     ],
+     "containment_time_min": [
+      359.0,
+      356.9069759455917,
+      361.0930240544083
+     ],
+     "contained": [
+      0.05,
+      -0.05465120272041542,
+      0.15465120272041544
+     ],
+     "total_travel_km": [
+      43.259412306273134,
+      40.52299540138081,
+      45.99582921116546
+     ],
+     "resources_used": [
+      41.85,
+      40.28464452741884,
+      43.41535547258116
+     ]
+    },
+    "optimised": {
+     "burned_area_ha": [
+      2456.25,
+      2373.2280412946952,
+      2539.2719587053048
+     ],
+     "containment_time_min": [
+      360.0,
+      360.0,
+      360.0
+     ],
+     "contained": [
+      0.05,
+      -0.05465120272041542,
+      0.15465120272041544
+     ],
+     "total_travel_km": [
+      95.78109950040098,
+      91.97481436099632,
+      99.58738463980565
+     ],
+     "resources_used": [
+      28.55,
+      26.946805701842187,
+      30.153194298157814
+     ]
+    }
+   },
+   "plans": {
+    "greedy": [
+     {
+      "unit_id": "U1",
+      "action": "direct_attack",
+      "x": 19,
+      "y": 17
+     },
+     {
+      "unit_id": "U2",
+      "action": "direct_attack",
+      "x": 43,
+      "y": 20
+     },
+     {
+      "unit_id": "U3",
+      "action": "direct_attack",
+      "x": 19,
+      "y": 44
+     },
+     {
+      "unit_id": "U4",
+      "action": "direct_attack",
+      "x": 40,
+      "y": 38
+     },
+     {
+      "unit_id": "U5",
+      "action": "direct_attack",
+      "x": 29,
+      "y": 11
+     },
+     {
+      "unit_id": "U6",
+      "action": "direct_attack",
+      "x": 11,
+      "y": 29
+     }
+    ],
+    "optimised": [
+     {
+      "unit_id": "U1",
+      "action": "direct_attack",
+      "x": 46,
+      "y": 25
+     },
+     {
+      "unit_id": "U2",
+      "action": "direct_attack",
+      "x": 46,
+      "y": 22
+     },
+     {
+      "unit_id": "U3",
+      "action": "direct_attack",
+      "x": 25,
+      "y": 46
+     },
+     {
+      "unit_id": "U4",
+      "action": "direct_attack",
+      "x": 41,
+      "y": 38
+     },
+     {
+      "unit_id": "U5",
+      "action": "direct_attack",
+      "x": 36,
+      "y": 11
+     },
+     {
+      "unit_id": "U6",
+      "action": "direct_attack",
+      "x": 29,
+      "y": 11
+     }
+    ]
+   },
+   "n_samples": 20,
+   "horizon_steps": 36,
+   "wind": {
+    "speed_ms": 8.244346618652344,
+    "from_deg": 237.7816162109375
+   }
+  }
+ },
+ "BLIND02": {
+  "18": {
+   "summary": {
+    "no_intervention": {
+     "burned_area_ha": [
+      1216.45,
+      1165.5608787579818,
+      1267.3391212420183
+     ],
+     "containment_time_min": [
+      360.0,
+      360.0,
+      360.0
+     ],
+     "contained": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "total_travel_km": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "resources_used": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "greedy": {
+     "burned_area_ha": [
+      1188.6,
+      1137.269251808006,
+      1239.9307481919939
+     ],
+     "containment_time_min": [
+      360.0,
+      360.0,
+      360.0
+     ],
+     "contained": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "total_travel_km": [
+      44.035789283618,
+      42.51358524264345,
+      45.55799332459255
+     ],
+     "resources_used": [
+      42.1,
+      40.66831228109454,
+      43.53168771890546
+     ]
+    },
+    "optimised": {
+     "burned_area_ha": [
+      1192.25,
+      1141.376648203575,
+      1243.123351796425
+     ],
+     "containment_time_min": [
+      360.0,
+      360.0,
+      360.0
+     ],
+     "contained": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "total_travel_km": [
+      99.69920699946252,
+      94.60091754785755,
+      104.79749645106749
+     ],
+     "resources_used": [
+      31.25,
+      29.397286328189043,
+      33.10271367181096
+     ]
+    }
+   },
+   "plans": {
+    "greedy": [
+     {
+      "unit_id": "U1",
+      "action": "direct_attack",
+      "x": 20,
+      "y": 23
+     },
+     {
+      "unit_id": "U2",
+      "action": "direct_attack",
+      "x": 35,
+      "y": 26
+     },
+     {
+      "unit_id": "U3",
+      "action": "direct_attack",
+      "x": 23,
+      "y": 40
+     },
+     {
+      "unit_id": "U4",
+      "action": "direct_attack",
+      "x": 33,
+      "y": 33
+     },
+     {
+      "unit_id": "U5",
+      "action": "direct_attack",
+      "x": 25,
+      "y": 21
+     },
+     {
+      "unit_id": "U6",
+      "action": "direct_attack",
+      "x": 19,
+      "y": 24
+     }
+    ],
+    "optimised": [
+     {
+      "unit_id": "U1",
+      "action": "direct_attack",
+      "x": 20,
+      "y": 23
+     },
+     {
+      "unit_id": "U2",
+      "action": "direct_attack",
+      "x": 23,
+      "y": 40
+     },
+     {
+      "unit_id": "U3",
+      "action": "direct_attack",
+      "x": 21,
+      "y": 39
+     },
+     {
+      "unit_id": "U4",
+      "action": "direct_attack",
+      "x": 20,
+      "y": 37
+     },
+     {
+      "unit_id": "U5",
+      "action": "direct_attack",
+      "x": 25,
+      "y": 21
+     },
+     {
+      "unit_id": "U6",
+      "action": "direct_attack",
+      "x": 20,
+      "y": 29
+     }
+    ]
+   },
+   "n_samples": 20,
+   "horizon_steps": 36,
+   "wind": {
+    "speed_ms": 7.2367424964904785,
+    "from_deg": 81.1899642944336
+   }
+  },
+  "42": {
+   "summary": {
+    "no_intervention": {
+     "burned_area_ha": [
+      2861.8,
+      2822.3750474779863,
+      2901.224952522014
+     ],
+     "containment_time_min": [
+      360.0,
+      360.0,
+      360.0
+     ],
+     "contained": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "total_travel_km": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "resources_used": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "greedy": {
+     "burned_area_ha": [
+      2848.3,
+      2809.886758253188,
+      2886.7132417468124
+     ],
+     "containment_time_min": [
+      360.0,
+      360.0,
+      360.0
+     ],
+     "contained": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "total_travel_km": [
+      32.82714175117734,
+      31.013801493582925,
+      34.64048200877175
+     ],
+     "resources_used": [
+      40.75,
+      39.635471802263694,
+      41.864528197736306
+     ]
+    },
+    "optimised": {
+     "burned_area_ha": [
+      2847.0,
+      2805.8648671628603,
+      2888.1351328371397
+     ],
+     "containment_time_min": [
+      360.0,
+      360.0,
+      360.0
+     ],
+     "contained": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "total_travel_km": [
+      87.47371747242224,
+      83.58866716327276,
+      91.35876778157171
+     ],
+     "resources_used": [
+      25.4,
+      23.84110191148435,
+      26.958898088515646
+     ]
+    }
+   },
+   "plans": {
+    "greedy": [
+     {
+      "unit_id": "U1",
+      "action": "direct_attack",
+      "x": 12,
+      "y": 11
+     },
+     {
+      "unit_id": "U2",
+      "action": "direct_attack",
+      "x": 48,
+      "y": 13
+     },
+     {
+      "unit_id": "U3",
+      "action": "direct_attack",
+      "x": 15,
+      "y": 46
+     },
+     {
+      "unit_id": "U4",
+      "action": "direct_attack",
+      "x": 38,
+      "y": 43
+     },
+     {
+      "unit_id": "U5",
+      "action": "direct_attack",
+      "x": 33,
+      "y": 6
+     },
+     {
+      "unit_id": "U6",
+      "action": "direct_attack",
+      "x": 9,
+      "y": 35
+     }
+    ],
+    "optimised": [
+     {
+      "unit_id": "U1",
+      "action": "direct_attack",
+      "x": 10,
+      "y": 28
+     },
+     {
+      "unit_id": "U2",
+      "action": "direct_attack",
+      "x": 49,
+      "y": 15
+     },
+     {
+      "unit_id": "U3",
+      "action": "direct_attack",
+      "x": 20,
+      "y": 51
+     },
+     {
+      "unit_id": "U4",
+      "action": "direct_attack",
+      "x": 30,
+      "y": 48
+     },
+     {
+      "unit_id": "U5",
+      "action": "direct_attack",
+      "x": 47,
+      "y": 10
+     },
+     {
+      "unit_id": "U6",
+      "action": "direct_attack",
+      "x": 15,
+      "y": 46
+     }
+    ]
+   },
+   "n_samples": 20,
+   "horizon_steps": 36,
+   "wind": {
+    "speed_ms": 9.145444869995117,
+    "from_deg": 336.50048828125
+   }
+  }
+ }
+}
