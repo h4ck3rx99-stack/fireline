@@ -29,8 +29,8 @@ def _assignment_map(value: Any) -> dict[str, tuple[str, tuple[float, float]]]:
     for assignment in value["assignments"]:
         if not isinstance(assignment, dict):
             continue
-        unit, action, target = (assignment.get("unit"), assignment.get("action"),
-                                assignment.get("target_xy"))
+        target = assignment.get("target_xy", assignment.get("target_cell"))
+        unit, action = assignment.get("unit"), assignment.get("action")
         if (isinstance(unit, str) and isinstance(action, str)
                 and isinstance(target, list) and len(target) == 2
                 and all(isinstance(item, (int, float)) for item in target)):
@@ -50,8 +50,33 @@ def _unit_decisions(prompt: dict[str, Any], truth: dict[str, Any],
     return correct, len(units)
 
 
+def deployment_breakdown(truth: dict[str, Any], prediction: dict[str, Any]) -> dict[str, int]:
+    """Score only the optimiser's real deployments (no-action units dominate all-unit agreement).
+
+    expected: deployments the optimiser made; exact: same action and target cell;
+    attempted: unit given any assignment; right_action: attempted with the optimiser's action;
+    idle: expected unit left unassigned; invented: assignment for a unit the optimiser left idle.
+    """
+    expected, actual = _assignment_map(truth), _assignment_map(prediction)
+    return {
+        "expected": len(expected),
+        "exact": sum(actual.get(u) == v for u, v in expected.items()),
+        "attempted": sum(u in actual for u in expected),
+        "right_action": sum(u in actual and actual[u][0] == v[0] for u, v in expected.items()),
+        "idle": sum(u not in actual for u in expected),
+        "invented": sum(u not in expected for u in actual),
+    }
+
+
+INSTRUCTIONS_R3 = (
+    "Return only a valid JSON object with an assignments array. Each assignment must have "
+    "unit, action and target_cell (two integers). Use the exact supplied situation; "
+    "do not invent units or targets. Return an empty array when there is no assignment."
+)
+
+
 def evaluate(rows_path: Path = DEFAULT_ROWS, adapter_dir: Path = DEFAULT_ADAPTER,
-             n_rows: int = 50) -> dict[str, Any]:
+             n_rows: int = 50, instructions: str = INSTRUCTIONS) -> dict[str, Any]:
     import torch
 
     if not torch.cuda.is_available():
@@ -75,6 +100,8 @@ def evaluate(rows_path: Path = DEFAULT_ROWS, adapter_dir: Path = DEFAULT_ADAPTER
     template_correct = template_decisions = 0
     template_latencies: list[float] = []
     fallback_count = 0
+    breakdown = dict.fromkeys(
+        ("expected", "exact", "attempted", "right_action", "idle", "invented"), 0)
     seed_values: set[str] = set()
     for row in rows:
         prompt = json.loads(row["prompt"])
@@ -83,7 +110,7 @@ def evaluate(rows_path: Path = DEFAULT_ROWS, adapter_dir: Path = DEFAULT_ADAPTER
 
         started = time.perf_counter()
         raw_output, generated = commander.generate_with_diagnostics(
-            row["prompt"], INSTRUCTIONS, max_new_tokens=256)
+            row["prompt"], instructions, max_new_tokens=256)
         commander_latencies.append(time.perf_counter() - started)
         predicted: dict[str, Any] = {}
         if raw_output is not None:
@@ -101,6 +128,8 @@ def evaluate(rows_path: Path = DEFAULT_ROWS, adapter_dir: Path = DEFAULT_ADAPTER
                 pass
         if not predicted:
             fallback_count += 1
+        for key, value in deployment_breakdown(truth, predicted).items():
+            breakdown[key] += value
         correct, decisions = _unit_decisions(prompt, truth, predicted)
         commander_correct += correct
         commander_decisions += decisions
@@ -136,6 +165,7 @@ def evaluate(rows_path: Path = DEFAULT_ROWS, adapter_dir: Path = DEFAULT_ADAPTER
             "unit_decisions": commander_decisions,
             "mean_latency_ms": 1000 * sum(commander_latencies) / len(commander_latencies),
             "fallback_rows": fallback_count,
+            "deployments": breakdown,
         },
         "template": {
             "valid_json_rate_percent": 0.0,
@@ -155,11 +185,14 @@ def main() -> None:
     parser.add_argument("--count", type=int, default=50)
     parser.add_argument("--run", action="store_true",
                         help="run inference; without this flag, only print a smoke message")
+    parser.add_argument("--schema", choices=("r2", "r3"), default="r2",
+                        help="r3 asks for target_cell (strict JSON) instead of target_xy+reason")
     args = parser.parse_args()
     if not args.run:
         print("local commander evaluation smoke ok; pass --run to execute GPU inference")
         return
-    print(json.dumps(evaluate(args.rows, args.adapter, args.count), indent=2))
+    instructions = INSTRUCTIONS_R3 if args.schema == "r3" else INSTRUCTIONS
+    print(json.dumps(evaluate(args.rows, args.adapter, args.count, instructions), indent=2))
 
 
 if __name__ == "__main__":

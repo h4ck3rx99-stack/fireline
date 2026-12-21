@@ -80,8 +80,11 @@ def _replay_frame_to_summary(replay: dict[str, Any], frame_idx: int) -> dict[str
 
     # Weather for current frame
     meta = replay.get("meta") or {}
-    w_series = meta.get("weather") or []
-    if idx < len(w_series):
+    w_series = meta.get("weather")
+    # meta.weather may be a scenario label (e.g. "steady") rather than a per-frame series.
+    if not isinstance(w_series, list):
+        w_series = []
+    if idx < len(w_series) and isinstance(w_series[idx], dict):
         w_d = w_series[idx]
     else:
         shift_step = meta.get("wind_shift_step")

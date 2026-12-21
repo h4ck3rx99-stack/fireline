@@ -140,10 +140,13 @@ class LocalCommander:
             for assignment in parsed["assignments"]:
                 if not isinstance(assignment, dict):
                     return None
-                target = assignment.get("target_xy")
+                # r2 schema: target_xy + reason; r3 strict schema: target_cell, no prose.
+                target = assignment.get("target_xy", assignment.get("target_cell"))
+                reason = assignment.get("reason")
                 if (not isinstance(assignment.get("unit"), str)
                         or not isinstance(assignment.get("action"), str)
-                        or not isinstance(assignment.get("reason"), str)
+                        or (reason is not None and not isinstance(reason, str))
+                        or ("target_xy" in assignment and reason is None)
                         or not isinstance(target, list) or len(target) != 2
                         or not all(isinstance(value, (int, float)) for value in target)
                         or (known_units and assignment["unit"] not in known_units)):
