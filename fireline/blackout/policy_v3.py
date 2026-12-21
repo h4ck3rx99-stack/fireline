@@ -29,6 +29,7 @@ class OptimisedV3:
     p_floor: float = 0.05
     travel_w: float = 0.5
     fb_mult: float = 0.0
+    excl_radius: int = 0          # 0: units may share a cell's area; 1: keep targets apart
     name: str = "optimised_v3"
     busy: set = field(default_factory=set)
     _task: dict = field(default_factory=dict)      # unit_id -> (kind, (x, y), utility)
@@ -90,7 +91,9 @@ class OptimisedV3:
                 util = val[ys, xs] - self.travel_w * eta
                 for i in np.argsort(-util)[:20]:
                     xy = (int(xs[i]), int(ys[i]))
-                    if any(max(abs(xy[0] - a), abs(xy[1] - b)) <= 1 for a, b in taken):
+                    if self.excl_radius > 0 and any(
+                            max(abs(xy[0] - a), abs(xy[1] - b)) <= self.excl_radius
+                            for a, b in taken):
                         continue
                     if best is None or util[i] > best[2]:
                         best = (kind, xy, float(util[i]))
@@ -105,7 +108,7 @@ class OptimisedV3:
                     # orders, so no mid-route change; restores it after a refill)
                     acts.append(Action(u.id, cur[0], cur[1], priority=cur[2], reason="v3 committed"))
                     continue
-            if best is None or best[2] <= 0:
+            if best is None:
                 self._task.pop(u.id, None)
                 continue
             self._task[u.id] = best

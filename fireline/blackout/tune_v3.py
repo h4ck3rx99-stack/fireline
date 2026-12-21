@@ -18,10 +18,11 @@ import numpy as np
 
 from fireline.blackout import containment, pipeline
 from fireline.blackout.contract import available
+from fireline.agents.policies import GreedyPolicy
 from fireline.blackout.policy_v3 import OptimisedV3
 
-GRID = {"hysteresis": (0.1, 0.3, 0.6), "p_thr": (0.02, 0.1),
-        "travel_w": (0.0, 0.25, 0.5, 1.0, 2.0), "fb_mult": (0.0, 0.5)}
+GRID = {"hysteresis": (0.1, 0.4), "p_thr": (0.02, 0.1),
+        "travel_w": (0.25, 0.5, 1.0, 2.0, 4.0), "fb_mult": (0.0, 0.5), "excl_radius": (0, 1)}
 STARTS, END, N_TUNE, TRAVEL_CAP = (0, 18), 72, 10, 1.2
 _G: dict = {}
 
@@ -48,7 +49,7 @@ def _eval(args):
     data, kernel = _G["data"], _G["kernel"]
     out = {}
     for s0, (risk, post, wind) in _G["posts"].items():
-        pol = ({"greedy": lambda k: containment.GreedyPolicy()} if params is None else
+        pol = ({"greedy": lambda k: GreedyPolicy()} if params is None else
                {"v3": lambda k: OptimisedV3(**params)})
         r = containment.evaluate(data.terrain, data.resources, post, risk, wind, n_samples=n,
                                  horizon=END - s0, seed=0, kernel=kernel, burn_mean_steps=6.0,
@@ -89,7 +90,7 @@ def evaluate_blind(n: int = 30) -> dict:
     """ONE evaluation on BLIND01/02 with the CAL01-selected config; same posterior, samples and
     seeds as the published containment table (containment_run)."""
     from fireline.blackout import containment_run as cr
-    from fireline.blackout.containment import GreedyPolicy, OptimisedPolicy
+    from fireline.agents.policies import GreedyPolicy, OptimisedPolicy
     tuned = json.loads((pipeline.ROOT / "runs" / "blackout_v3_tuning.json").read_text())
     params = {k: tuned["selected"][k] for k in GRID}
     data = pipeline.load("data/raw_twist")
