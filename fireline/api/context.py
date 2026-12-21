@@ -27,6 +27,21 @@ def _safe_action_kind(value: Any) -> ActionKind:
         return ActionKind.IDLE
 
 
+def _labelled_wind(label: str) -> dict[str, Any]:
+    """Nominal wind for a replay labelled 'steady' or 'wind_shift' (config/scenario.yaml)."""
+    from fireline.eval.runner import load_yaml
+    sc = load_yaml("scenario.yaml")
+    w, ws = sc.get("weather") or {}, sc.get("wind_shift") or {}
+    if w.get("source", "fixed") != "fixed":
+        return {}
+    out: dict[str, Any] = {"overrides": {k: w[k] for k in
+                                         ("wind_speed_ms", "wind_dir_deg", "temp_c", "rh_pct") if k in w}}
+    if label == "wind_shift" and ws:
+        out.update(wind_shift_step=ws.get("at_step"), wind_shift_dir_deg=ws.get("wind_dir_deg", 45.0),
+                   wind_shift_speed_ms=ws.get("wind_speed_ms"))
+    return out
+
+
 def _replay_frame_to_summary(replay: dict[str, Any], frame_idx: int) -> dict[str, Any]:
     """Convert a replay JSON + frame index into `situation_summary()` output."""
     frames = replay.get("frames") or []
@@ -87,6 +102,9 @@ def _replay_frame_to_summary(replay: dict[str, Any], frame_idx: int) -> dict[str
     if idx < len(w_series) and isinstance(w_series[idx], dict):
         w_d = w_series[idx]
     else:
+        if isinstance(meta.get("weather"), str):
+            # Evaluation replays only store the scenario label; its wind is in scenario.yaml.
+            meta = {**_labelled_wind(meta["weather"]), **meta}
         shift_step = meta.get("wind_shift_step")
         shifted = isinstance(shift_step, int) and idx >= shift_step
         ov = meta.get("overrides") or {}

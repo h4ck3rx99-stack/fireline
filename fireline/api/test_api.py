@@ -193,3 +193,20 @@ def test_cleaning_report_and_static_ui_serving(tmp_path: Path) -> None:
     c2 = TestClient(create_app(runs_dir=tmp_path / "runs", web_dist_dir=dist_dir, repo_root=tmp_path))
     assert c2.get("/").status_code == 200 and "FIRELINE" in c2.get("/").text
     assert c2.get("/assets/app.js").status_code == 200
+
+
+def test_summary_wind_follows_labelled_wind_shift():
+    """Evaluation replays store only a weather label; the SITREP wind must still follow the shift."""
+    from fireline.api.context import _replay_frame_to_summary
+    from fireline.eval.runner import load_yaml
+    sc = load_yaml("scenario.yaml")
+    base, ws = sc["weather"], sc["wind_shift"]
+    frames = [{"t": i * 10, "state": [[0] * 64 for _ in range(64)], "units": []}
+              for i in range(ws["at_step"] + 2)]
+
+    def wind(label, i):
+        return _replay_frame_to_summary({"meta": {"weather": label}, "frames": frames}, i)["wind"]
+    early, late = wind("wind_shift", 0), wind("wind_shift", ws["at_step"] + 1)
+    assert wind("steady", ws["at_step"] + 1) == early
+    assert base["wind_dir_deg"] in early.values() and base["wind_speed_ms"] in early.values()
+    assert ws["wind_dir_deg"] in late.values() and ws["wind_speed_ms"] in late.values()
