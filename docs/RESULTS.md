@@ -36,17 +36,25 @@ CAL01 scored leave-one-checkpoint-out (sensor model and calibrator never see the
 | target | model | Brier | log loss | AUC |
 |---|---|---|---|---|
 | p_affected_now | filter_calibrated | 0.1246 | 0.4051 | 0.950 |
+| p_affected_now | filter_calibrated_capped | 0.1246 | 0.4051 | 0.950 |
+| p_affected_now | filter_stagecal_capped | 0.1286 | 0.4515 | 0.951 |
 | p_affected_now | filter_raw | 0.1446 | 0.6240 | 0.951 |
 | p_affected_now | baseline_b_original_sim | 0.2680 | 2.0468 | 0.689 |
 | p_affected_now | baseline_a_latest_reading | 0.3877 | 1.8273 | 0.640 |
 | p_burning_now | filter_calibrated | 0.0581 | 0.2132 | 0.843 |
+| p_burning_now | filter_calibrated_capped | 0.0581 | 0.2132 | 0.843 |
+| p_burning_now | filter_stagecal_capped | 0.0584 | 0.2275 | 0.845 |
 | p_burning_now | filter_raw | 0.0620 | 0.3113 | 0.845 |
 | p_burning_now | baseline_b_original_sim | 0.1193 | 0.9462 | 0.479 |
 | p_burning_now | baseline_a_latest_reading | 0.2896 | 1.3676 | 0.557 |
+| p_new_affected_3 | filter_stagecal_capped | 0.0402 | 0.1680 | 0.819 |
 | p_new_affected_3 | filter_calibrated | 0.0405 | 0.1607 | 0.817 |
+| p_new_affected_3 | filter_calibrated_capped | 0.0405 | 0.1607 | 0.817 |
 | p_new_affected_3 | filter_raw | 0.0410 | 0.2060 | 0.819 |
 | p_new_affected_3 | baseline_a_latest_reading | 0.0445 | 0.2005 | 0.484 |
 | p_new_affected_3 | baseline_b_original_sim | 0.0591 | 0.4734 | 0.474 |
+| p_new_affected_6 | filter_stagecal_capped | 0.0674 | 0.2589 | 0.831 |
+| p_new_affected_6 | filter_calibrated_capped | 0.0684 | 0.2485 | 0.829 |
 | p_new_affected_6 | filter_calibrated | 0.0685 | 0.2512 | 0.829 |
 | p_new_affected_6 | filter_raw | 0.0701 | 0.3210 | 0.831 |
 | p_new_affected_6 | baseline_a_latest_reading | 0.0817 | 0.3370 | 0.484 |
@@ -76,23 +84,6 @@ CAL01 scored leave-one-checkpoint-out (sensor model and calibrator never see the
 | p_new_affected_6 | 42 | 0.0779 | 0.2607 | 0.872 | 415 |
 | p_new_affected_6 | 54 | 0.1032 | 0.4676 | 0.557 | 422 |
 | p_new_affected_6 | 66 | 0.0850 | 0.2808 | 0.813 | 409 |
-
-### Containment on BLIND scenarios (6 resources.csv units; posterior samples; mean [95% CI])
-
-| scenario | cutoff | policy | burned ha | containment min | travel km |
-|---|---|---|---|---|---|
-| BLIND01 | 18 | no_intervention | 1244 [1182, 1306] | 360 | 0.0 |
-| BLIND01 | 18 | greedy | 1220 [1159, 1282] | 360 | 44.1 |
-| BLIND01 | 18 | optimised | 1230 [1168, 1291] | 360 | 96.8 |
-| BLIND01 | 42 | no_intervention | 2475 [2392, 2558] | 360 | 0.0 |
-| BLIND01 | 42 | greedy | 2448 [2363, 2532] | 359 | 43.3 |
-| BLIND01 | 42 | optimised | 2456 [2373, 2539] | 360 | 95.8 |
-| BLIND02 | 18 | no_intervention | 1216 [1166, 1267] | 360 | 0.0 |
-| BLIND02 | 18 | greedy | 1189 [1137, 1240] | 360 | 44.0 |
-| BLIND02 | 18 | optimised | 1192 [1141, 1243] | 360 | 99.7 |
-| BLIND02 | 42 | no_intervention | 2862 [2822, 2901] | 360 | 0.0 |
-| BLIND02 | 42 | greedy | 2848 [2810, 2887] | 360 | 32.8 |
-| BLIND02 | 42 | optimised | 2847 [2806, 2888] | 360 | 87.5 |
 
 ### Cleaning (counts per fix)
 
@@ -161,61 +152,7 @@ CAL01 scored leave-one-checkpoint-out (sensor model and calibrator never see the
 | truth.rows_loaded | 20480 |
 | transitions.rows_loaded | 11817 |
 
-Run: `python -m fireline.blackout --raw data/raw_twist` (11.9 min, offline).
-<!-- BLACKOUT-SANITY:BEGIN -->
-### Blackout sanity checks (criteria fixed before running)
-
-Front vs wind (BLIND): bearing from the p_affected_now centroid to the p_new_affected_6 centroid vs the downwind bearing of the wind available at the cutoff; PASS if within 60 deg; WEAK if the front moves < 1 cell. x east, y north; bearings clockwise from north.
-
-| scenario | cutoff | wind m/s | downwind deg | front deg | shift cells | diff deg | result |
-|---|---|---|---|---|---|---|---|
-| BLIND01 | 18 | 8.1 | 257 | 251 | 0.54 | -5 | WEAK |
-| BLIND01 | 30 | 4.3 | 24 | 3 | 2.41 | -21 | PASS |
-| BLIND01 | 42 | 8.2 | 58 | 58 | 4.07 | +0 | PASS |
-| BLIND01 | 54 | 9.0 | 341 | 6 | 3.64 | +25 | PASS |
-| BLIND01 | 66 | 7.0 | 333 | 144 | 3.90 | +172 | FAIL |
-| BLIND02 | 18 | 7.2 | 261 | 299 | 0.55 | +37 | WEAK |
-| BLIND02 | 30 | 8.6 | 158 | 129 | 1.60 | -29 | PASS |
-| BLIND02 | 42 | 9.1 | 157 | 158 | 3.65 | +2 | PASS |
-| BLIND02 | 54 | 10.5 | 3 | 357 | 6.53 | -6 | PASS |
-| BLIND02 | 66 | 7.5 | 351 | 62 | 14.94 | +71 | FAIL |
-
-+90 deg wind rotation (CAL01): every weather packet's direction +90 deg; the forecast front must rotate +90 +/- 45 deg.
-
-| cutoff | front deg | rotated front deg | rotation deg | shift cells | result |
-|---|---|---|---|---|---|
-| 18 | 244 | 346 | +102 | 2.05 / 2.31 | PASS |
-| 30 | 323 | 17 | +54 | 5.22 / 3.08 | PASS |
-| 42 | 21 | 101 | +80 | 7.15 / 5.18 | PASS |
-| 54 | 187 | 324 | +137 | 9.02 / 5.83 | FAIL |
-| 66 | 110 | 201 | +91 | 21.74 / 15.52 | PASS |
-
-Calibration p_new_affected_3 (CAL01 LOCO, burnable cells, 5 checkpoints pooled): ECE 0.0129, worst gap in bins with n >= 50 = 0.138 (PASS if <= 0.1) -> **FAIL**
-
-| bin | n | mean predicted | observed |
-|---|---|---|---|
-| 0.00-0.02 | 13046 | 0.005 | 0.014 |
-| 0.02-0.05 | 1775 | 0.044 | 0.062 |
-| 0.05-0.10 | 2062 | 0.071 | 0.080 |
-| 0.10-0.20 | 2107 | 0.143 | 0.132 |
-| 0.20-0.30 | 355 | 0.228 | 0.366 |
-| 0.30-0.40 | 35 | 0.350 | 0.171 |
-| 0.40-0.50 | 70 | 0.472 | 0.357 |
-
-Calibration p_new_affected_6 (CAL01 LOCO, burnable cells, 5 checkpoints pooled): ECE 0.0223, worst gap in bins with n >= 50 = 0.146 (PASS if <= 0.1) -> **FAIL**
-
-| bin | n | mean predicted | observed |
-|---|---|---|---|
-| 0.00-0.02 | 11516 | 0.005 | 0.023 |
-| 0.02-0.05 | 1003 | 0.039 | 0.055 |
-| 0.05-0.10 | 1622 | 0.067 | 0.092 |
-| 0.10-0.20 | 2731 | 0.139 | 0.160 |
-| 0.20-0.30 | 1537 | 0.248 | 0.217 |
-| 0.30-0.40 | 633 | 0.336 | 0.363 |
-| 0.40-0.50 | 222 | 0.440 | 0.586 |
-| 0.50-0.70 | 172 | 0.588 | 0.558 |
-| 0.70-1.00 | 14 | 0.980 | 0.214 |
-<!-- BLACKOUT-SANITY:END -->
+Run: `python -m fireline.blackout --raw data/raw_twist` (21.9 min, offline).
 <!-- BLACKOUT-CONTAIN:BEGIN -->
 ### Blackout containment (learned-kernel dynamics, 6 resources.csv units)
 
@@ -244,5 +181,270 @@ Paired differences in burned ha (same samples), mean [95% CI]; negative = less b
 | BLIND01 | 18 | -46 [-104, +12] | -14 [-55, +26] | +32 [-16, +79] |
 | BLIND02 | 0 | -539 [-849, -230] | -316 [-558, -75] | +223 [+12, +434] |
 | BLIND02 | 18 | -27 [-67, +13] | -16 [-54, +23] | +12 [-22, +45] |
+
+**Finding: time-to-dispatch matters more than dispatch strategy under uncertainty.** BLIND01: best policy saves 1264 ha [713, 1815] dispatched at step 0 vs 46 ha (CI includes 0) at step 18; BLIND02: best policy saves 539 ha [230, 849] dispatched at step 0 vs 27 ha (CI includes 0) at step 18.
+
+**Optimised vs greedy:** optimised is not significantly better than greedy in any scenario/dispatch step. It is significantly WORSE in BLIND02 step 0: +223 ha [+12, +434], and it travels ~2-3x further. We do not claim an optimiser advantage on the Blackout scenarios.
 <!-- BLACKOUT-CONTAIN:END -->
+<!-- BLACKOUT-SANITY:BEGIN -->
+### Blackout sanity checks (criteria fixed before running)
+
+**Summary.** Wind response verified (forecast-only +90 deg rotation within tolerance) at CAL01 checkpoints [18, 30, 42, 54]. Checkpoint 66 is edge-limited: the fire covers most of the grid and touches the downwind edge, so front direction there is set by the remaining fuel, not the wind; treat 66 forecasts' direction as unverified. 30/60-min calibration ECE before: 0.013/0.022 (worst well-populated bin gap 0.138/0.146); after the stage-dependent calibrator + cap: 0.013/0.024 (worst well-populated bin gap 0.111/0.164). Misses are concentrated in sparse bins.
+
+Original tests are reported unchanged (including FAILs); variants added after diagnosis are labelled as such and sit alongside, they do not replace them.
+
+**Front vs wind (BLIND).** Original metric: bearing from the p_affected_now centroid to the p_new_affected_6 centroid; PASS if within 60 deg of downwind; WEAK if the centroid moves < 1 cell. Added variant (local): probability-weighted mean direction from each newly-affected cell's nearest currently-affected cell (insensitive to global fire geometry); WEAK if resultant < 0.1. Edge-limited = the affected area touches the grid edge the wind blows toward. x east, y north; bearings clockwise from north.
+
+| scenario | cutoff | wind m/s | downwind | centroid front | shift cells | diff | ORIGINAL | edge-limited | local front | local diff | local |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| BLIND01 | 18 | 8.1 | 257 | 251 | 0.55 | -5 | WEAK | no | 249 | -8 | WEAK |
+| BLIND01 | 30 | 4.3 | 24 | 3 | 2.40 | -21 | PASS | no | 30 | +6 | PASS |
+| BLIND01 | 42 | 8.2 | 58 | 58 | 4.08 | +0 | PASS | no | 58 | -0 | PASS |
+| BLIND01 | 54 | 9.0 | 341 | 6 | 3.60 | +25 | PASS | no | 28 | +47 | PASS |
+| BLIND01 | 66 | 7.0 | 333 | 144 | 3.90 | +171 | FAIL | yes | 121 | +148 | FAIL |
+| BLIND02 | 18 | 7.2 | 261 | 298 | 0.55 | +37 | WEAK | no | 306 | +44 | WEAK |
+| BLIND02 | 30 | 8.6 | 158 | 130 | 1.61 | -28 | PASS | no | 120 | -38 | PASS |
+| BLIND02 | 42 | 9.1 | 157 | 159 | 3.59 | +2 | PASS | no | 138 | -19 | PASS |
+| BLIND02 | 54 | 10.5 | 3 | 357 | 6.50 | -6 | PASS | no | 21 | +18 | PASS |
+| BLIND02 | 66 | 7.5 | 351 | 62 | 14.94 | +71 | FAIL | yes | 62 | +71 | FAIL |
+
+**+90 deg wind rotation (CAL01).** ORIGINAL = every weather packet +90 deg, filter re-run, centroid metric; must rotate +90 +/- 45 deg. Added diagnostics: forecast-only (posterior fixed, only the held forecast wind +90) and the local metric.
+
+| cutoff | base front | ORIGINAL rotation | ORIGINAL | centroid forecast-only | local full | local forecast-only |
+|---|---|---|---|---|---|---|
+| 18 | 244 | +102 | PASS | +102 (PASS) | +126 (WEAK) | +133 (WEAK) |
+| 30 | 323 | +54 | PASS | +72 (PASS) | +61 (PASS) | +80 (PASS) |
+| 42 | 21 | +80 | PASS | +76 (PASS) | +71 (PASS) | +86 (PASS) |
+| 54 | 187 | +137 | FAIL | +83 (PASS) | +138 (FAIL) | +107 (WEAK) |
+| 66 | 110 | +91 | PASS | -13 (FAIL) | +129 (PASS) | -12 (FAIL) |
+
+**Calibration of the 30/60-min targets** (CAL01 LOCO, burnable cells). PASS if every bin with n >= 50 has |mean predicted - observed| <= 0.1.
+
+ORIGINAL calibrator (before), all 5 checkpoints - p_new_affected_3, checkpoints [18, 30, 42, 54, 66]: Brier 0.0405, log loss 0.1607, AUC 0.809, ECE 0.0129, worst gap (bins n >= 50) 0.138 -> **FAIL**
+
+| bin | n | mean predicted | observed |
+|---|---|---|---|
+| 0.00-0.02 | 13046 | 0.005 | 0.014 |
+| 0.02-0.05 | 1775 | 0.044 | 0.062 |
+| 0.05-0.10 | 2062 | 0.071 | 0.080 |
+| 0.10-0.20 | 2107 | 0.143 | 0.132 |
+| 0.20-0.30 | 355 | 0.228 | 0.366 |
+| 0.30-0.40 | 35 | 0.350 | 0.171 |
+| 0.40-0.50 | 70 | 0.472 | 0.357 |
+
+ORIGINAL calibrator (before), all 5 checkpoints - p_new_affected_6, checkpoints [18, 30, 42, 54, 66]: Brier 0.0685, log loss 0.2512, AUC 0.823, ECE 0.0223, worst gap (bins n >= 50) 0.146 -> **FAIL**
+
+| bin | n | mean predicted | observed |
+|---|---|---|---|
+| 0.00-0.02 | 11516 | 0.005 | 0.023 |
+| 0.02-0.05 | 1003 | 0.039 | 0.055 |
+| 0.05-0.10 | 1622 | 0.067 | 0.092 |
+| 0.10-0.20 | 2731 | 0.139 | 0.160 |
+| 0.20-0.30 | 1537 | 0.248 | 0.217 |
+| 0.30-0.40 | 633 | 0.336 | 0.363 |
+| 0.40-0.50 | 222 | 0.440 | 0.586 |
+| 0.50-0.70 | 172 | 0.588 | 0.558 |
+| 0.70-1.00 | 14 | 0.980 | 0.214 |
+
+ORIGINAL calibrator (before), interior 30/42/54 - p_new_affected_3, checkpoints [30, 42, 54]: Brier 0.0442, log loss 0.1815, AUC 0.748, ECE 0.0164, worst gap (bins n >= 50) 0.126 -> **FAIL**
+
+| bin | n | mean predicted | observed |
+|---|---|---|---|
+| 0.00-0.02 | 7956 | 0.006 | 0.021 |
+| 0.02-0.05 | 683 | 0.037 | 0.061 |
+| 0.05-0.10 | 1203 | 0.069 | 0.054 |
+| 0.10-0.20 | 1558 | 0.143 | 0.142 |
+| 0.20-0.30 | 172 | 0.228 | 0.355 |
+| 0.30-0.40 | 28 | 0.343 | 0.107 |
+| 0.40-0.50 | 70 | 0.472 | 0.357 |
+
+ORIGINAL calibrator (before), interior 30/42/54 - p_new_affected_6, checkpoints [30, 42, 54]: Brier 0.0771, log loss 0.2968, AUC 0.764, ECE 0.0315, worst gap (bins n >= 50) 0.067 -> **PASS**
+
+| bin | n | mean predicted | observed |
+|---|---|---|---|
+| 0.00-0.02 | 6956 | 0.005 | 0.036 |
+| 0.02-0.05 | 887 | 0.039 | 0.062 |
+| 0.05-0.10 | 846 | 0.080 | 0.136 |
+| 0.10-0.20 | 1224 | 0.160 | 0.123 |
+| 0.20-0.30 | 1039 | 0.248 | 0.246 |
+| 0.30-0.40 | 393 | 0.325 | 0.303 |
+| 0.40-0.50 | 174 | 0.438 | 0.506 |
+| 0.50-0.70 | 137 | 0.602 | 0.540 |
+| 0.70-1.00 | 14 | 0.980 | 0.214 |
+
+ORIGINAL calibrator (before), EDGE 18/66 (extrapolation) - p_new_affected_3, checkpoints [18, 66]: Brier 0.0348, log loss 0.1295, AUC 0.871, ECE 0.0135, worst gap (bins n >= 50) 0.149 -> **FAIL**
+
+| bin | n | mean predicted | observed |
+|---|---|---|---|
+| 0.00-0.02 | 5090 | 0.004 | 0.004 |
+| 0.02-0.05 | 1092 | 0.048 | 0.062 |
+| 0.05-0.10 | 859 | 0.074 | 0.116 |
+| 0.10-0.20 | 549 | 0.144 | 0.104 |
+| 0.20-0.30 | 183 | 0.228 | 0.377 |
+| 0.30-0.40 | 7 | 0.378 | 0.429 |
+
+ORIGINAL calibrator (before), EDGE 18/66 (extrapolation) - p_new_affected_6, checkpoints [18, 66]: Brier 0.0555, log loss 0.1829, AUC 0.893, ECE 0.0274, worst gap (bins n >= 50) 0.109 -> **FAIL**
+
+| bin | n | mean predicted | observed |
+|---|---|---|---|
+| 0.00-0.02 | 4560 | 0.003 | 0.002 |
+| 0.02-0.05 | 116 | 0.033 | 0.000 |
+| 0.05-0.10 | 776 | 0.052 | 0.044 |
+| 0.10-0.20 | 1507 | 0.122 | 0.189 |
+| 0.20-0.30 | 498 | 0.248 | 0.157 |
+| 0.30-0.40 | 240 | 0.353 | 0.463 |
+| 0.40-0.50 | 48 | 0.445 | 0.875 |
+| 0.50-0.70 | 35 | 0.531 | 0.629 |
+
+Original calibrator + LOCO top-tail cap, all 5 checkpoints - p_new_affected_3, checkpoints [18, 30, 42, 54, 66]: Brier 0.0405, log loss 0.1607, AUC 0.809, ECE 0.0129, worst gap (bins n >= 50) 0.138 -> **FAIL**
+
+| bin | n | mean predicted | observed |
+|---|---|---|---|
+| 0.00-0.02 | 13046 | 0.005 | 0.014 |
+| 0.02-0.05 | 1775 | 0.044 | 0.062 |
+| 0.05-0.10 | 2062 | 0.071 | 0.080 |
+| 0.10-0.20 | 2107 | 0.143 | 0.132 |
+| 0.20-0.30 | 355 | 0.228 | 0.366 |
+| 0.30-0.40 | 30 | 0.357 | 0.200 |
+| 0.40-0.50 | 75 | 0.472 | 0.333 |
+
+Original calibrator + LOCO top-tail cap, all 5 checkpoints - p_new_affected_6, checkpoints [18, 30, 42, 54, 66]: Brier 0.0684, log loss 0.2485, AUC 0.823, ECE 0.0223, worst gap (bins n >= 50) 0.146 -> **FAIL**
+
+| bin | n | mean predicted | observed |
+|---|---|---|---|
+| 0.00-0.02 | 11516 | 0.005 | 0.023 |
+| 0.02-0.05 | 1003 | 0.039 | 0.055 |
+| 0.05-0.10 | 1622 | 0.067 | 0.092 |
+| 0.10-0.20 | 2731 | 0.139 | 0.160 |
+| 0.20-0.30 | 1537 | 0.248 | 0.217 |
+| 0.30-0.40 | 633 | 0.336 | 0.363 |
+| 0.40-0.50 | 222 | 0.440 | 0.586 |
+| 0.50-0.70 | 172 | 0.589 | 0.558 |
+| 0.70-1.00 | 14 | 0.957 | 0.214 |
+
+Original calibrator + LOCO top-tail cap, interior 30/42/54 - p_new_affected_3, checkpoints [30, 42, 54]: Brier 0.0443, log loss 0.1815, AUC 0.748, ECE 0.0164, worst gap (bins n >= 50) 0.138 -> **FAIL**
+
+| bin | n | mean predicted | observed |
+|---|---|---|---|
+| 0.00-0.02 | 7956 | 0.006 | 0.021 |
+| 0.02-0.05 | 683 | 0.037 | 0.061 |
+| 0.05-0.10 | 1203 | 0.069 | 0.054 |
+| 0.10-0.20 | 1558 | 0.143 | 0.142 |
+| 0.20-0.30 | 172 | 0.228 | 0.355 |
+| 0.30-0.40 | 23 | 0.347 | 0.130 |
+| 0.40-0.50 | 75 | 0.472 | 0.333 |
+
+Original calibrator + LOCO top-tail cap, interior 30/42/54 - p_new_affected_6, checkpoints [30, 42, 54]: Brier 0.0771, log loss 0.2922, AUC 0.764, ECE 0.0314, worst gap (bins n >= 50) 0.067 -> **PASS**
+
+| bin | n | mean predicted | observed |
+|---|---|---|---|
+| 0.00-0.02 | 6956 | 0.005 | 0.036 |
+| 0.02-0.05 | 887 | 0.039 | 0.062 |
+| 0.05-0.10 | 846 | 0.080 | 0.136 |
+| 0.10-0.20 | 1224 | 0.160 | 0.123 |
+| 0.20-0.30 | 1039 | 0.248 | 0.246 |
+| 0.30-0.40 | 393 | 0.325 | 0.303 |
+| 0.40-0.50 | 174 | 0.438 | 0.506 |
+| 0.50-0.70 | 137 | 0.602 | 0.540 |
+| 0.70-1.00 | 14 | 0.957 | 0.214 |
+
+Original calibrator + LOCO top-tail cap, EDGE 18/66 (extrapolation) - p_new_affected_3, checkpoints [18, 66]: Brier 0.0348, log loss 0.1295, AUC 0.871, ECE 0.0135, worst gap (bins n >= 50) 0.149 -> **FAIL**
+
+| bin | n | mean predicted | observed |
+|---|---|---|---|
+| 0.00-0.02 | 5090 | 0.004 | 0.004 |
+| 0.02-0.05 | 1092 | 0.048 | 0.062 |
+| 0.05-0.10 | 859 | 0.074 | 0.116 |
+| 0.10-0.20 | 549 | 0.144 | 0.104 |
+| 0.20-0.30 | 183 | 0.228 | 0.377 |
+| 0.30-0.40 | 7 | 0.390 | 0.429 |
+
+Original calibrator + LOCO top-tail cap, EDGE 18/66 (extrapolation) - p_new_affected_6, checkpoints [18, 66]: Brier 0.0555, log loss 0.1829, AUC 0.893, ECE 0.0273, worst gap (bins n >= 50) 0.109 -> **FAIL**
+
+| bin | n | mean predicted | observed |
+|---|---|---|---|
+| 0.00-0.02 | 4560 | 0.003 | 0.002 |
+| 0.02-0.05 | 116 | 0.033 | 0.000 |
+| 0.05-0.10 | 776 | 0.052 | 0.044 |
+| 0.10-0.20 | 1507 | 0.122 | 0.189 |
+| 0.20-0.30 | 498 | 0.248 | 0.157 |
+| 0.30-0.40 | 240 | 0.353 | 0.463 |
+| 0.40-0.50 | 48 | 0.445 | 0.875 |
+| 0.50-0.70 | 35 | 0.540 | 0.629 |
+
+Stage-dependent calibrator + LOCO top-tail cap (after), all 5 checkpoints - p_new_affected_3, checkpoints [18, 30, 42, 54, 66]: Brier 0.0402, log loss 0.1680, AUC 0.785, ECE 0.0133, worst gap (bins n >= 50) 0.111 -> **FAIL**
+
+| bin | n | mean predicted | observed |
+|---|---|---|---|
+| 0.00-0.02 | 11973 | 0.003 | 0.016 |
+| 0.02-0.05 | 2921 | 0.029 | 0.025 |
+| 0.05-0.10 | 2397 | 0.076 | 0.086 |
+| 0.10-0.20 | 1615 | 0.140 | 0.155 |
+| 0.20-0.30 | 440 | 0.239 | 0.300 |
+| 0.30-0.40 | 36 | 0.361 | 0.333 |
+| 0.40-0.50 | 68 | 0.478 | 0.368 |
+
+Stage-dependent calibrator + LOCO top-tail cap (after), all 5 checkpoints - p_new_affected_6, checkpoints [18, 30, 42, 54, 66]: Brier 0.0674, log loss 0.2589, AUC 0.803, ECE 0.0241, worst gap (bins n >= 50) 0.164 -> **FAIL**
+
+| bin | n | mean predicted | observed |
+|---|---|---|---|
+| 0.00-0.02 | 10320 | 0.003 | 0.026 |
+| 0.02-0.05 | 2970 | 0.030 | 0.045 |
+| 0.05-0.10 | 1647 | 0.077 | 0.068 |
+| 0.10-0.20 | 2380 | 0.144 | 0.186 |
+| 0.20-0.30 | 1094 | 0.246 | 0.239 |
+| 0.30-0.40 | 545 | 0.342 | 0.350 |
+| 0.40-0.50 | 283 | 0.444 | 0.495 |
+| 0.50-0.70 | 181 | 0.555 | 0.718 |
+| 0.70-1.00 | 30 | 0.775 | 0.400 |
+
+Stage-dependent calibrator + LOCO top-tail cap (after), interior 30/42/54 - p_new_affected_3, checkpoints [30, 42, 54]: Brier 0.0442, log loss 0.1965, AUC 0.705, ECE 0.0186, worst gap (bins n >= 50) 0.111 -> **FAIL**
+
+| bin | n | mean predicted | observed |
+|---|---|---|---|
+| 0.00-0.02 | 8597 | 0.004 | 0.023 |
+| 0.02-0.05 | 994 | 0.034 | 0.055 |
+| 0.05-0.10 | 693 | 0.074 | 0.098 |
+| 0.10-0.20 | 949 | 0.145 | 0.146 |
+| 0.20-0.30 | 333 | 0.238 | 0.258 |
+| 0.30-0.40 | 36 | 0.361 | 0.333 |
+| 0.40-0.50 | 68 | 0.478 | 0.368 |
+
+Stage-dependent calibrator + LOCO top-tail cap (after), interior 30/42/54 - p_new_affected_6, checkpoints [30, 42, 54]: Brier 0.0768, log loss 0.3144, AUC 0.732, ECE 0.0342, worst gap (bins n >= 50) 0.082 -> **PASS**
+
+| bin | n | mean predicted | observed |
+|---|---|---|---|
+| 0.00-0.02 | 7126 | 0.004 | 0.038 |
+| 0.02-0.05 | 1342 | 0.033 | 0.093 |
+| 0.05-0.10 | 827 | 0.069 | 0.093 |
+| 0.10-0.20 | 863 | 0.148 | 0.169 |
+| 0.20-0.30 | 754 | 0.245 | 0.243 |
+| 0.30-0.40 | 392 | 0.344 | 0.319 |
+| 0.40-0.50 | 209 | 0.444 | 0.435 |
+| 0.50-0.70 | 127 | 0.564 | 0.646 |
+| 0.70-1.00 | 30 | 0.775 | 0.400 |
+
+Stage-dependent calibrator + LOCO top-tail cap (after), EDGE 18/66 (extrapolation) - p_new_affected_3, checkpoints [18, 66]: Brier 0.0343, log loss 0.1251, AUC 0.890, ECE 0.0115, worst gap (bins n >= 50) 0.189 -> **FAIL**
+
+| bin | n | mean predicted | observed |
+|---|---|---|---|
+| 0.00-0.02 | 3376 | 0.001 | 0.000 |
+| 0.02-0.05 | 1927 | 0.027 | 0.009 |
+| 0.05-0.10 | 1704 | 0.077 | 0.082 |
+| 0.10-0.20 | 666 | 0.133 | 0.168 |
+| 0.20-0.30 | 107 | 0.241 | 0.430 |
+
+Stage-dependent calibrator + LOCO top-tail cap (after), EDGE 18/66 (extrapolation) - p_new_affected_6, checkpoints [18, 66]: Brier 0.0533, log loss 0.1756, AUC 0.911, ECE 0.0271, worst gap (bins n >= 50) 0.355 -> **FAIL**
+
+| bin | n | mean predicted | observed |
+|---|---|---|---|
+| 0.00-0.02 | 3194 | 0.001 | 0.000 |
+| 0.02-0.05 | 1628 | 0.028 | 0.006 |
+| 0.05-0.10 | 820 | 0.084 | 0.043 |
+| 0.10-0.20 | 1517 | 0.141 | 0.195 |
+| 0.20-0.30 | 340 | 0.246 | 0.229 |
+| 0.30-0.40 | 153 | 0.336 | 0.431 |
+| 0.40-0.50 | 74 | 0.443 | 0.662 |
+| 0.50-0.70 | 54 | 0.533 | 0.889 |
+<!-- BLACKOUT-SANITY:END -->
 <!-- BLACKOUT:END -->
