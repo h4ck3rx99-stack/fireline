@@ -138,3 +138,165 @@ small smoke training run. No dataset values were sent to external services.
   same-year leakage but may be noisy because in-grid FIRMS detections are sparse.
 - SHAP is not an allowed dependency; importance output is LightGBM gain (or
   absolute standardized logistic coefficients).
+
+---
+
+# THE BLACKOUT / ML worker (`fireline/model/blackout_ml.py`)
+
+Branch `agent/ml`. Owns `fireline/model/blackout_ml.py`,
+`fireline/model/test_blackout_ml.py` and this section. Implements the contract
+Protocols `SpreadKernel`, `SensorModel`, `Calibrator` from
+`fireline/blackout/contract.py`. No new dependencies (numpy, pandas,
+scikit-learn, lightgbm). All fits are deterministic (`seed=0`).
+
+## What works
+
+- `SpreadKernel`: logistic regression vs LightGBM on
+  `historical_transitions` (11,817 rows after dropping 303 NaN-moisture rows,
+  base rate 0.1973, 120 scenario groups, GroupKFold 5 by `scenario_id`).
+  Selected by out-of-fold log loss. Calibration candidates (identity, Platt,
+  isotonic) are compared with cross-fitted stratified 5-fold log loss; the
+  winner is folded into the fast path. `p_ignite` is vectorised and fast.
+- `SensorModel`: per-source smoothed histograms (20 bins on [0, 1], Dirichlet
+  alpha = 1, floor 1e-4, log density) for `UNBURNT / BURNING / BURNT`, learnt
+  on CAL01 only, with per-source reliability weights, age decay (`tau = 6`
+  steps = 60 min, half weight at age 6) and conflict down-weighting (same
+  cell/step, `|value difference| > 0.35`, scale 0.6). `loglik(packets, now_step)`
+  returns `(n, 3)` finite log likelihoods; unknown sources use the pooled
+  fallback histogram.
+- `Calibrator`: per-target (`TARGETS`) isotonic / Platt / identity with
+  stratified CV selection, clipping to `[1e-4, 1 - 1e-4]`, shape-preserving
+  `apply`.
+- `_dev_load_blackout` is a temporary private loader for the CLI/tests
+  (`pct/100`, drop `-999`/negative/out-of-range/NaN, dedupe `packet_id`,
+  `C{y*64+x} -> x, y`, km/h -> m/s). The CLI prefers
+  `fireline.data.blackout.load_blackout` as soon as it is importable.
+
+## How to run
+
+```bash
+python -m fireline.model.blackout_ml --raw C:/ootyhacks/fireline/data/raw_twist
+python -m pytest fireline/model/test_blackout_ml.py -q
+```
+
+The CLI fits both models, prints the reports and saves
+`runs/blackout_models/{spread_kernel.pkl, sensor_model.pkl, report.json}`
+(CLI only; `runs/` is gitignored). Full CLI run: ~8.5 s. Test file: 12 tests,
+~8 s (includes real-data integration when raw_twist is present).
+
+## SpreadKernel metrics (out-of-fold, GroupKFold by scenario_id)
+
+| Model | AUC | Log loss | Brier |
+|---|---:|---:|---:|
+| Logistic (5 raw features) | **0.8328** | **0.3709** | **0.1164** |
+| LightGBM (400 trees, 7 leaves) | 0.8282 | 0.3752 | 0.1176 |
+| Constant base rate 0.1973 | 0.5000 | 0.4966 | 0.1584 |
+
+- Winner: **logistic** (lower CV log loss). A LightGBM `linear_tree` variant was
+  also tried in development (log loss 0.3731, still worse than logistic).
+- Physics-inspired interactions (`wind*slope`, `fuel*moisture`, squares, etc.)
+  were tested and did not improve CV log loss over the additive 5-term model;
+  the shipped logistic uses the 5 raw features.
+- Raw logistic coefficients: intercept -1.1306, fuel_density +3.0836,
+  moisture -5.2035, slope_deg +0.0455 /deg, wind_toward_target_ms +0.1227 /(m/s),
+  distance_m -0.0089 /m.
+- Calibration CV log loss: identity 0.37093, Platt 0.37101, isotonic 0.37513
+  -> identity chosen (the logistic is already calibrated). Chosen OOF:
+  AUC 0.8328, log loss 0.3709, Brier 0.1164.
+- Reliability (10 quantile bins, predicted -> observed):
+  0.010->0.008, 0.025->0.026, 0.042->0.046, 0.066->0.068, 0.098->0.101,
+  0.143->0.151, 0.205->0.203, 0.291->0.261, 0.424->0.434, 0.669->0.675
+  (n ~1182 per bin).
+- Speed: 1,000,000 inputs in ~68 ms = **~14.6M calls/sec** on this machine
+  (benchmark on random inputs, mean p 0.0606). If LightGBM wins on a future
+  dataset, `p_ignite` uses a degree-2 logistic distillation fast path
+  (`p_ignite_exact` keeps the exact GBM).
+
+## SensorModel (CAL01, burnable cells, leave-one-checkpoint-out)
+
+Per-source burning AUC on the held-out checkpoint (age 0, model fitted on the
+other 4 checkpoints), pooled over cutoffs 18/30/42/54/66:
+
+| Source | n packets | burning positives | AUC (burning) | NLL (density) | reliability weight |
+|---|---:|---:|---:|---:|---:|
+| DRONE_A | 505 | 46 | 0.9340 | -0.4118 | 0.928 |
+| DRONE_B | 502 | 42 | 0.9027 | -0.1157 | 0.880 |
+| SAT_A | 786 | 56 | 0.9107 | -0.3229 | 0.877 |
+| GROUND_A | 359 | 24 | 0.9766 | -0.5796 | 0.970 |
+
+Per-checkpoint AUC (burning): cp18 DRONE_A nan (0 burning positives in that
+sample), DRONE_B 0.942, SAT_A 0.978, GROUND_A 1.000; cp30 0.979 / 0.819 /
+0.958 / 0.983; cp42 0.973 / 0.989 / 0.894 / 0.969; cp54 0.912 / 0.965 /
+0.941 / 0.967; cp66 0.854 / 0.942 / 0.869 / 0.984. Pooled per-source AUCs are
+at or above the expected 0.85-0.91 band.
+
+- Labels: only CAL01 packets whose `event_step` equals a checkpoint step are
+  labelled (2,152 burnable packets across the 5 cutoffs; 168 burning). Packets
+  at other steps cannot be labelled exactly from checkpoint-only truth, so they
+  are handled at inference by the age-decay factor instead of noisy labels.
+- Age decay: `w_age = age / (age + 6)`, `w_eff = reliability * (1 - w_age)`,
+  `loglik = w_eff * log_density + (1 - w_eff) * log(1/3)`. Sensitivity on
+  held-out cell MAP accuracy: tau=1 0.710, 3 0.709, **6 0.705**, 12 0.700,
+  24 0.693, no decay 0.658. tau=6 is a compromise near the accuracy optimum
+  that halves a 60-min-old reading's evidence and avoids over-trusting stale
+  packets.
+- Leave-one-checkpoint-out proof: `fit(data, exclude_cutoffs=(cp,))` never reads
+  truth at `cp`; scrambling or zeroing that truth gives bit-identical edges,
+  histograms, reliability weights and `loglik` outputs (tested on synthetic and
+  real CAL01).
+- Conflict down-weighting: default on, but essentially neutral on CAL01
+  held-out cell log-likelihood (-3.2299 on vs -3.2270 off) and accuracy
+  (0.7053 vs 0.7052); kept for robustness against contradictory packets.
+
+## Conflict finding (CAL01, same cell and event_step)
+
+- DRONE_A vs DRONE_B: 227 overlapping pairs over all steps; 39 strong
+  disagreements (`|diff| > 0.35`, 17.2%), mean `|diff|` 0.204. Other pairs:
+  40-84 pairs each, 8-17 strong disagreements, mean `|diff|` 0.18-0.25.
+- At checkpoint steps where truth exists: 24 A/B pairs, 7 strong disagreements.
+  On those 7, DRONE_A agrees with the burning truth 5/7, DRONE_B 3/7
+  (both right 1, neither 0). DRONE_A is slightly more reliable on conflicts,
+  consistent with its higher reliability weight; sample is small (7 pairs).
+- Down-weighting both conflicting packets (scale 0.6) is the safe choice when
+  the truth is unknown at inference.
+
+## quality_hint verdict
+
+Correctness = `(value > 0.5) == (state == BURNING)`, CAL01 burnable labeled
+packets (n = 2,152, accuracy 0.892). Spearman is between `quality_hint` and
+`|value - burning|`; AUC is `quality_hint` for "reading correct"; p is a
+2,000-permutation test (seed 0).
+
+| Group | n | Spearman rho | AUC | perm p |
+|---|---:|---:|---:|---:|
+| DRONE_A | 505 | -0.002 | 0.503 | 0.464 |
+| DRONE_B | 502 | -0.118 | 0.639 | 0.0005 |
+| SAT_A | 786 | -0.009 | 0.521 | 0.263 |
+| GROUND_A | 359 | +0.120 | 0.537 | 0.282 |
+| POOLED | 2152 | **-0.015** | **0.558** | 0.002 |
+
+Verdict: **ignore `quality_hint` in the likelihood.** The pooled signal is
+weak and driven entirely by DRONE_B (a small but real weak effect); 3 of 4
+sources are at chance, and ground truth's positive rho is in the wrong
+direction. Using `quality_hint` as a global or DRONE_B-only reliability
+multiplier changed held-out accuracy by at most +0.003 while worsening
+log-likelihood (e.g. -3.23 -> -3.52 for all sources, -3.29 for DRONE_B only).
+`SensorModel.loglik` does not use it; it is reported as a diagnostic only.
+
+## Known gaps
+
+- `Calibrator` is implemented and tested but not fitted by the CLI: its `fit`
+  needs raw particle-filter probability maps, which are produced downstream
+  (physics/lead). The lead should fit it once on CAL01 raw predictions.
+- `SensorModel` labels only exact-checkpoint packets; the other ~90% of packets
+  inform the filter only through the age-decayed likelihood.
+- DRONE_A has no burning positive at checkpoint 18 in CAL01, so its cp18 AUC is
+  undefined (reported as nan).
+- Per-source reliability weights use in-sample AUC on the included labelled
+  packets (bounded to [0.2, 1.0]); they are a coarse scalar, not a learned
+  reliability model.
+- `quality_hint` is ignored; if a future dataset gives it strong signal, a
+  per-source learned quality slope would need to be added.
+- `_dev_load_blackout` is temporary and should be replaced by
+  `fireline.data.blackout.load_blackout` once that lands; the CLI already
+  prefers it when importable.
