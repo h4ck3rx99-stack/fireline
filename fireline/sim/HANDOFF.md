@@ -461,3 +461,59 @@ consistency with `ParticleFilter.forecast` on the same start state.
   lead's chosen CAL01 value.
 - `kernel_step` does not mutate the caller's `GridState`; hooks in `kernel_run` still receive the
   live grid and may mutate it in place (matching `engine.run`).
+
+## Round 3 — staleness-widened per-particle wind (OFF by default)
+
+### What works
+- New keyword-only constructor params in `fireline/sim/particle_filter.py`:
+  `stale_after_steps: int | None = None`, `stale_dir_sigma_deg=0.0`,
+  `stale_speed_sigma=0.0`, `shift_prob=0.0`. With defaults the filter and forecast are
+  **bit-identical** to round 2 (SHA-256 regression test over states, ages, weights, wind
+  offsets, durations, multipliers and all four forecast maps, same seed).
+- Staleness at wind step `s` = `s - latest event_step <= s` among the `weather_available`
+  rows given (hard rule: only rows with `available_step <= cutoff` are considered), computed
+  for `s = 0..cutoff`; if no eligible row exists the latest known event is treated as 0.
+- When `staleness > stale_after_steps` at a wind step, the first step of each contiguous stale
+  episode redraws every particle's persistent wind deviation:
+  direction offset `~ N(0, stale_dir_sigma_deg)`, speed multiplier
+  `~ lognormal(0, stale_speed_sigma)`, and with probability `shift_prob` per particle an
+  independent shift hypothesis adding `uniform(-180, 180)` degrees rotation. The draw happens
+  once per stale episode (not every step); particles keep the drawn deviation across
+  subsequent steps and non-stale gaps.
+- Resampling copies `wind_offset_deg`, `wind_speed_mult` and `shift_hypothesis`; rejuvenation
+  perturbs direction by `max(wind_jitter_deg, stale_dir_sigma_deg) * rejuvenate_scale` and
+  (when `stale_speed_sigma > 0`) slightly perturbs the speed multiplier by
+  `lognormal(0, stale_speed_sigma * rejuvenate_scale)`.
+- `forecast()`: when the feature is OFF it keeps the old path exactly (fresh per-particle
+  forecast direction noise + old transition). When ON it rolls each particle forward with its
+  own persistent direction offset and speed multiplier applied to the held wind (no fresh
+  shared direction noise), and `_transition` scales each particle's wind vector by its speed
+  multiplier.
+- Posterior diagnostics now include `staleness_per_step` (length `cutoff+1`, indexed by wind
+  step `s`), `stale_shift_share` (unweighted particle share on shift hypotheses at cutoff),
+  `stale_shift_share_weighted`, `mean_abs_wind_offset_deg` (posterior-weighted
+  `mean |offset|`), `wind_speed_mult`, `shift_hypothesis`, and the new params under `params`.
+
+### How to run
+```bash
+python -m pytest -q fireline/sim/test_particle_filter.py   # 16 passed (~5.7 s)
+python -m fireline.sim.particle_filter                     # PF + kernel_run smoke (~0.3 s)
+```
+New round-3 tests: default bit-identical digest (also with explicit neutral new params);
+synthetic lagged 120-degree wind shift improves Brier of `p_affected_now` (`off=0.0365`
+vs `on=0.0303`, ~17% lower) with deterministic repeat, staleness vector, shift share and
+mean `|offset|` checks; forecast applies each particle's persistent direction/speed
+deviation when ON.
+
+### Known gaps / notes
+- Synthetic scenario only (wind rotates FROM 270 -> 30 deg at step 15, weather packets lag
+  10 steps, cutoff 24, `stale_after_steps=1`, `stale_dir_sigma_deg=25`,
+  `stale_speed_sigma=0.35`, `shift_prob=0.8`, `P=300`); **no CAL01/BLIND tuning done** here.
+  The lead should tune thresholds/sigmas with leave-one-checkpoint-out.
+- `staleness_per_step` is computed even when the feature is off (diagnostics only); defaults
+  still produce identical states/weights/maps.
+- Redraw occurs on stale-episode entry (and at `s=cutoff` if a new stale episode begins at
+  the held wind step). `forecast()` itself does not invent new stale episodes; it reuses the
+  cutoff particles' stored deviations/speed multipliers.
+- Direction offsets are stored unwrapped (a shift plus normal noise can exceed +/-180 in
+  magnitude); `mean_abs_wind_offset_deg` reports the stored offset magnitude directly.
