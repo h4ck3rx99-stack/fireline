@@ -46,6 +46,7 @@ from fireline.blackout.contract import (
     Terrain,
     WindField,
 )
+from fireline.contracts import CellState, GridState, Weather
 
 # (dy, dx) with y increasing north and x increasing east.
 NEIGHBOURS: tuple[tuple[int, int], ...] = (
@@ -608,6 +609,202 @@ class ParticleFilter:
         return result
 
 
+# ------------------------------------------------------------ GRID-LEVEL KERNEL
+def _draw_burn_steps(
+    rng: np.random.Generator, n: int, mean_steps: float, cv: float = 0.25
+) -> np.ndarray:
+    """Draw one positive integer burn duration around ``mean_steps`` (lognormal)."""
+    n = int(n)
+    if n <= 0:
+        return np.empty(0, dtype=np.int16)
+    mean = float(mean_steps)
+    if mean <= 0.0 or cv <= 0.0:
+        return np.full(n, max(1, int(round(mean))), dtype=np.int16)
+    sigma2 = float(np.log1p(cv * cv))
+    mu = float(np.log(mean) - 0.5 * sigma2)
+    draws = rng.lognormal(mu, np.sqrt(sigma2), size=n)
+    return np.maximum(1, np.rint(draws)).astype(np.int16)
+
+
+def kernel_step(
+    grid: GridState,
+    weather: Weather,
+    rng: np.random.Generator,
+    kernel,
+    *,
+    burn_mean_steps: float = 6.0,
+    kernel_mult: float = 1.0,
+) -> GridState:
+    """Advance one 10-minute step with the fitted Blackout kernel.
+
+    Drop-in for ``fireline.sim.engine.step``: returns a new ``GridState`` and leaves
+    ``grid`` untouched.  Uses the same features/conventions as :class:`ParticleFilter`
+    (target fuel/moisture, signed source->target slope, wind component toward target from
+    ``weather.wind_dir_deg`` (meteorological FROM), distance 100 m / 141.42 m).
+
+    Semantics:
+      * ``state`` 0 unburnt, 1 burning, 2 burnt, 3 suppressed/firebreak (never ignites
+        or spreads).
+      * ``burn_steps_left`` counts down; newly ignited cells get a lognormal duration
+        around ``burn_mean_steps`` (same cv as the particle filter default, 0.25).
+        Existing burning cells with ``burn_steps_left <= 0`` (e.g. set by a hook/test)
+        also receive a fresh duration before spreading.
+      * ``grid.wetness`` in [0, 1] multiplies ignition probability by
+        ``(1 - wetness)`` (``wetness=1`` blocks ignition on that cell).
+      * ``kernel_mult`` scales the kernel probability (default 1.0).
+    """
+    g = grid.copy()
+    state = g.state
+    burnable = np.asarray(g.burnable, dtype=bool)
+    shape = state.shape
+    n_y, n_x = shape
+
+    # Burn clocks: fresh/externally lit burning cells without a clock get a duration.
+    bsl = g.burn_steps_left
+    if bsl is None:
+        bsl = np.zeros(shape, dtype=np.int16)
+        g.burn_steps_left = bsl
+    burning = state == CellState.BURNING
+    fresh = burning & (bsl <= 0)
+    if fresh.any():
+        bsl[fresh] = _draw_burn_steps(rng, int(fresh.sum()), burn_mean_steps)
+
+    target = (state == CellState.UNBURNT) & burnable
+    new = np.zeros(shape, dtype=bool)
+
+    if burning.any() and target.any():
+        by, bx = np.nonzero(burning)
+        elev = np.asarray(g.elevation_m, dtype=np.float64)
+        fuel = g.fuel_density
+        moist = g.fuel_moisture
+        wetness = g.wetness
+        if wetness is None:
+            wetness = np.zeros(shape, dtype=np.float32)
+        wetness = np.clip(np.asarray(wetness, dtype=np.float32), 0.0, 1.0)
+
+        speed = max(float(weather.wind_speed_ms), 0.0)
+        from_rad = np.radians(float(weather.wind_dir_deg))
+        # Blowing-TO vector in (east, north) components (same as ParticleFilter).
+        base_east = -speed * np.sin(from_rad)
+        base_north = -speed * np.cos(from_rad)
+        kmult = float(kernel_mult)
+
+        # Gather active burning-source -> unburnt-target pairs across all 8 neighbours.
+        sy_all: list[np.ndarray] = []
+        sx_all: list[np.ndarray] = []
+        ty_all: list[np.ndarray] = []
+        tx_all: list[np.ndarray] = []
+        ux_all: list[np.ndarray] = []
+        uy_all: list[np.ndarray] = []
+        dist_all: list[np.ndarray] = []
+        for dy, dx in NEIGHBOURS:
+            ty = by + dy
+            tx = bx + dx
+            inb = (ty >= 0) & (ty < n_y) & (tx >= 0) & (tx < n_x)
+            if not inb.any():
+                continue
+            sy0 = by[inb]
+            sx0 = bx[inb]
+            ty0 = ty[inb]
+            tx0 = tx[inb]
+            ok = target[ty0, tx0]
+            if not ok.any():
+                continue
+            dist = float(CELL_M * np.hypot(dy, dx))
+            n_ok = int(ok.sum())
+            sy_all.append(sy0[ok])
+            sx_all.append(sx0[ok])
+            ty_all.append(ty0[ok])
+            tx_all.append(tx0[ok])
+            ux_all.append(np.full(n_ok, (dx * CELL_M) / dist, dtype=np.float64))
+            uy_all.append(np.full(n_ok, (dy * CELL_M) / dist, dtype=np.float64))
+            dist_all.append(np.full(n_ok, dist, dtype=np.float64))
+
+        if sy_all:
+            sy = np.concatenate(sy_all)
+            sx = np.concatenate(sx_all)
+            ty = np.concatenate(ty_all)
+            tx = np.concatenate(tx_all)
+            ux = np.concatenate(ux_all)
+            uy = np.concatenate(uy_all)
+            dist = np.concatenate(dist_all)
+
+            dz = elev[ty, tx] - elev[sy, sx]
+            slope = np.degrees(np.arctan(dz / dist))
+            wind_toward = base_east * ux + base_north * uy
+            p = np.asarray(
+                kernel.p_ignite(
+                    fuel[ty, tx], moist[ty, tx], slope, wind_toward, dist
+                ),
+                dtype=np.float64,
+            ).reshape(-1)
+            p = np.nan_to_num(p, nan=0.0, posinf=1.0, neginf=0.0)
+            p = np.clip(p, 0.0, 1.0) * kmult * (1.0 - wetness[ty, tx].astype(np.float64))
+            p = np.clip(p, 0.0, 1.0 - 1e-12)
+            # Multiple burning neighbours combine as p_any = 1 - prod(1 - p_k).
+            log_surv = np.bincount(
+                ty * n_x + tx,
+                weights=np.log1p(-p),
+                minlength=n_y * n_x,
+            )
+            cand = np.flatnonzero(log_surv != 0.0)
+            if cand.size:
+                prob = np.clip(-np.expm1(log_surv[cand]), 0.0, 1.0)
+                hit = cand[rng.random(cand.size) < prob]
+                if hit.size:
+                    new[hit // n_x, hit % n_x] = True
+
+    # Burn clocks: pre-existing burning cells tick down and expire; new ignitions start.
+    bsl[burning] -= 1
+    state[burning & (bsl <= 0)] = CellState.BURNT
+    if new.any():
+        state[new] = CellState.BURNING
+        bsl[new] = _draw_burn_steps(rng, int(new.sum()), burn_mean_steps)
+    return g
+
+
+def kernel_run(
+    grid: GridState,
+    weather_list,
+    n_steps: int,
+    seed: int,
+    kernel,
+    hooks=None,
+    **kw,
+) -> list[np.ndarray]:
+    """Run ``n_steps`` with ``kernel_step``; mirrors ``fireline.sim.engine.run``.
+
+    Hooks run BEFORE spread each step and receive ``(t, grid, weather)``; they may mutate
+    the grid in place or return a new one (``None`` is tolerated).  A weather series
+    shorter than ``n_steps`` repeats its last entry.  Returns ``n_steps + 1`` int8 state
+    arrays (frame 0 = initial state).
+    """
+    weather = list(weather_list)
+    if not weather:
+        raise ValueError("weather_list is empty")
+    if n_steps < 0:
+        raise ValueError("n_steps must be >= 0")
+    if hooks is None:
+        hook_list: list[Callable[..., Any]] = []
+    elif callable(hooks):
+        hook_list = [hooks]
+    else:
+        hook_list = list(hooks)
+
+    rng = np.random.default_rng(int(seed))
+    g = grid
+    states = [np.array(g.state, dtype=np.int8, copy=True)]
+    last = len(weather) - 1
+    for t in range(int(n_steps)):
+        w = weather[t if t <= last else last]
+        for h in hook_list:
+            out = h(t, g, w)
+            g = g if out is None else out
+        g = kernel_step(g, w, rng, kernel, **kw)
+        states.append(np.array(g.state, dtype=np.int8, copy=True))
+    return states
+
+
 # --------------------------------------------------------------------- smoke
 def _smoke() -> None:
     """Self-contained synthetic smoke run (no raw data needed)."""
@@ -688,6 +885,26 @@ def _smoke() -> None:
         f"affected_mass={float(fc['p_affected_now'].sum()):.0f} "
         f"new3={float(fc['p_new_affected_3'].sum()):.1f}"
     )
+
+    # Round 2: grid-level kernel_step / kernel_run smoke.
+    from fireline.contracts import CellState, FuelClass, GridState, Weather
+
+    z = np.zeros((n, n), dtype=np.float32)
+    state = np.zeros((n, n), dtype=np.int8)
+    state[31, 31] = CellState.BURNING
+    grid = GridState(
+        elevation_m=terrain.elevation_m, slope_deg=z.copy(), aspect_deg=z.copy(),
+        fuel_density=terrain.fuel_density, fuel_moisture=terrain.fuel_moisture,
+        burnable=terrain.burnable, state=state, ignition_prob=z.copy(),
+        fuel_class=np.where(terrain.burnable, FuelClass.GRASS, FuelClass.NONE).astype(np.int8),
+        burn_steps_left=np.zeros((n, n), dtype=np.int16), wetness=z.copy(),
+    )
+    w = Weather(wind_speed_ms=6.0, wind_dir_deg=270.0, temp_c=25.0, rh_pct=40.0)
+    t1 = time.perf_counter()
+    states = kernel_run(grid, [w], 6, seed=0, kernel=_Kernel(), burn_mean_steps=6.0)
+    dt_k = time.perf_counter() - t1
+    aff = int(np.isin(states[-1], (CellState.BURNING, CellState.BURNT)).sum())
+    print(f"kernel_run smoke ok: 6 steps affected={aff} time={dt_k:.4f}s")
 
 
 if __name__ == "__main__":
