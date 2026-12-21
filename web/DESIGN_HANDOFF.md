@@ -89,3 +89,25 @@ Tested against a locally generated replay (`runs/arrtest`, from the eval runner 
 
 # Copilot source badge (agent/design)
 SITREP header and assistant replies show a secondary-text badge from the response `source`: online -> "Adaption online", offline_commander -> "offline commander (Adaption-trained)", cache -> "cached", template -> "offline template"; missing/unknown -> no badge. The SITREP timestamp now uses the frame and run captured when the request starts (with a "what-if" tag for what-if replays), not whatever frame is playing when the reply arrives. `copilot-source.png` was captured with the sitrep response patched in the browser to carry `source: offline_commander` (the backend did not emit the field yet).
+
+# BLACKOUT: dashboard tab + API (agent/design)
+
+## What works
+- `GET /blackout/scenarios` and `GET /blackout/{scenario_id}` (`fireline/api/blackout_routes.py`, mounted in `app.py`). Reads `outputs/blackout/dashboard_<id>.json`; if a scenario has no real file, falls back to the synthetic fixture in `runs/blackout_fixture/` (response carries `fixture: true`, UI shows a SYNTHETIC FIXTURE tag). Id is regex-whitelisted (`[A-Za-z0-9_]{1,32}`) and must match a listed file, so no path traversal; 400 bad id, 404 unknown, 500 unreadable. Tests: `fireline/api/test_blackout_routes.py`.
+- New **Blackout** tab (`web/src/blackout.js`, hash `#blackout?id=BLIND01&cp=2&layer=p_affected_now&plan=optimised&packets=1&units=1`): scenario picker, checkpoint slider/buttons (18/30/42/54/66), map layer select (terrain only, burning now, affected now, uncertainty, forecast +30, forecast +60), toggles for observed packets and units, plan overlay (off / optimised / greedy / both).
+- Observed packets: shape per source (circle Drone A, square Drone B, diamond Satellite A, triangle Ground A; Okabe-Ito colours), opacity = trust weight, dashed outer ring = stale (age >= 6 steps), orange outline = hot reading (value >= 0.5), hollow dashed = dropped (weight 0). Hover tooltip shows source, value, age, trust.
+- Ramps: viridis for probabilities, violet for uncertainty (scaled 0 to 0.5, the max of a std of a 0/1 state); legend with ticks and units. Rock cells hatched.
+- Side panel: domain wind arrow + speed + from-direction; packets by source (total / used / distrusted <0.3 / dropped / stale); CAL01 score table (Brier, log loss, AUC; targets x cutoffs, current checkpoint highlighted); containment greedy vs optimised with % change (green = better); the plan's actions at the checkpoint.
+- No new npm deps, no CDN, no tiles; font sizes 12/14/20/32.
+
+## Run
+`python web/scripts/blackout_fixture.py` (writes `runs/blackout_fixture/dashboard_{CAL01,BLIND01,BLIND02}.json`, deterministic, schema = `DASHBOARD_SCHEMA`), then `cd web && npm run build` and `FIRELINE_OFFLINE=1 python -m fireline.api --serve --port 8010`, open `#blackout`. Real files in `outputs/blackout/` override fixtures per scenario automatically.
+
+## Screenshots (runs/screens/)
+`blackout-affected`, `blackout-burning`, `blackout-uncertainty`, `blackout-forecast30`, `blackout-forecast60`, `blackout-cal01` (1920x1080), `blackout-1366` (1366x768). All use the synthetic fixture (made-up numbers).
+
+## Gaps
+- Built against the fixture only; the lead's real JSON may differ in details (e.g. `scores` cutoff keys assumed to be strings like "18"; `containment` keys rendered generically, known ones get labels and a good/bad direction; `age_steps`/`weight` assumed present on every packet).
+- At 1366x768 the right rail scrolls (scores and containment sit below the fold); the map shrinks to leave room for the toolbar.
+- No playback, only discrete checkpoints. Plan overlay draws unit-to-target lines, not paths. Packet value is shown via the hot outline and tooltip only.
+- Fixture packets/forecasts are illustrative; do not read the visuals as results.

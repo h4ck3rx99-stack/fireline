@@ -124,6 +124,14 @@ def create_app(
     except Exception:  # noqa: BLE001
         adaption_mounted = False
 
+    # Blackout dashboard (read-only): GET /blackout/scenarios, GET /blackout/{id}
+    try:
+        from fireline.api.blackout_routes import create_router as create_blackout_router
+
+        app.include_router(create_blackout_router(root=root_path))
+    except Exception as e:  # noqa: BLE001
+        print(f"[api] blackout router not mounted: {type(e).__name__}: {e}")
+
     @app.post("/copilot/context")
     def post_copilot_context(req: CopilotContextRequest) -> dict[str, Any]:
         ctx_store.update(req.run_id, req.frame_idx)

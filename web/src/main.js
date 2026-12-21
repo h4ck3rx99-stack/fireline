@@ -1,6 +1,6 @@
 /* Shell: topbar, hash routing, playback loop, data bootstrap. */
-const TABS = [["live", "Live"], ["compare", "Compare"], ["results", "Results"], ["quality", "Data quality"]];
-const VIEWS = { live: LiveView, compare: CompareView, results: ResultsView, quality: QualityView };
+const TABS = [["live", "Live"], ["compare", "Compare"], ["results", "Results"], ["quality", "Data quality"], ["blackout", "Blackout"]];
+const VIEWS = { live: LiveView, compare: CompareView, results: ResultsView, quality: QualityView, blackout: BlackoutView };
 const SCEN_OPTS = [["optimised", "steady"], ["baseline_greedy", "steady"], ["no_intervention", "steady"], ["optimised", "wind_shift"], ["baseline_greedy", "wind_shift"], ["no_intervention", "wind_shift"]];
 const root = document.getElementById("app");
 let timer = null, raf = null;
@@ -25,6 +25,7 @@ function syncTopbar() {
   document.querySelectorAll(".tabs a").forEach((a) => a.classList.toggle("on", a.dataset.t === S.tab));
   document.getElementById("ctl-live").style.visibility = S.tab === "live" || S.tab === "compare" ? "visible" : "hidden";
   document.getElementById("sel-scen").style.display = S.tab === "live" ? "" : "none";
+  document.querySelector(".scrub").style.visibility = S.tab === "blackout" ? "hidden" : "visible";
   const sc = document.getElementById("sel-scen");
   if (!sc.options.length) {
     sc.innerHTML = SCEN_OPTS.filter(([s, w]) => runEntry(s, w)).map(([s, w]) => '<option value="' + s + "|" + w + '">' + SCEN[s] + (w === "wind_shift" ? " \u00B7 wind shift" : "") + "</option>").join("");
