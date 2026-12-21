@@ -154,9 +154,18 @@ class IncidentCommander:
         if callable(generate_with_source):
             return generate_with_source(
                 prompt, instructions, fallback, max_output_tokens=max_output_tokens,
-                offline_fallback=self.local_commander.generate)
+                offline_fallback=self._prose_only)
         return self.gateway.generate(prompt, instructions, fallback,
                                      max_output_tokens=max_output_tokens), "template"
+
+    def _prose_only(self, prompt: str, instructions: str, *args, **kwargs) -> str | None:
+        """Offline commander (Adaption-trained r2) output is a JSON assignment plan, not prose.
+        Decision: it never reaches SITREP / answer text; JSON output -> None so the gateway falls
+        through to cache, then the template. Unit moves always come from the optimiser."""
+        text = self.local_commander.generate(prompt, instructions, *args, **kwargs)
+        if text is None or text.lstrip().startswith(("{", "[")):
+            return None
+        return text
 
     def sitrep(self, summary: dict[str, Any]) -> str:
         return self.sitrep_with_source(summary)["sitrep"]

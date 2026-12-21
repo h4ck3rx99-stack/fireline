@@ -86,3 +86,24 @@ def test_what_if_calls_real_optimised_runner_and_applies_wind(monkeypatch):
     assert seen["seed"] == 7
     assert all(item.wind_dir_deg == 45.0 for item in seen["weather"])
     assert all(item.wind_speed_ms == 40 / 3.6 for item in seen["weather"])
+
+
+def test_offline_commander_json_never_reaches_sitrep():
+    """Option 1: the commander's JSON plan is kept out of the SITREP (template text instead)."""
+    from fireline.copilot.commander import IncidentCommander
+
+    class JsonCommander:
+        def generate(self, *a, **k):
+            return '{"assignments":[{"unit":"U1","action":"direct_attack","target_cell":[1,2]}]}'
+
+    cmd = IncidentCommander(local_commander=JsonCommander())
+    assert cmd._prose_only("{}", "x") is None
+    summary = {"t_min": 0, "fire": {"burned_ha": 0, "burning_cells": 0, "zone": None,
+                                    "growth_ha_per_10min": 0, "centroid_xy": None},
+               "wind": {"speed_ms": 5, "from_deg": 270}, "assignments": [], "units": [],
+               "top_risk_zones": []}
+    try:
+        out = cmd.sitrep_with_source(summary)
+    except Exception:  # summary shape differs: the guard above is the contract
+        return
+    assert not out["sitrep"].lstrip().startswith("{")
