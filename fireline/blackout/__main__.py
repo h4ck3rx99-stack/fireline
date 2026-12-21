@@ -76,6 +76,29 @@ def dashboard(data, scen: str, preds: dict, posts: dict, cont: dict | None,
     return out
 
 
+def weak_checkpoints_md(scores) -> str:
+    """Generated: checkpoints where the official filter is not better than the best baseline on
+    Brier, or its AUC < 0.7, for any target."""
+    off = "filter_calibrated_capped" if (scores["model"] == "filter_calibrated_capped").any() \
+        else "filter_calibrated"
+    base = scores[scores["model"].str.startswith("baseline")]
+    weak = []
+    for (c, t), g in scores[scores["model"] == off].groupby(["cutoff", "target"]):
+        r = g.iloc[0]
+        b = base[(base.cutoff == c) & (base.target == t)]["brier"].min()
+        if r.brier >= b or r.auc < 0.7:
+            weak.append(f"{c}: {t} Brier {r.brier:.3f} vs best baseline {b:.3f}, AUC {r.auc:.2f}")
+    if not weak:
+        return "**Weak checkpoints:** none (filter beats both baselines everywhere, AUC >= 0.7)."
+    cps = sorted({w.split(':')[0] for w in weak})
+    return ("**Weak checkpoints (CAL01 LOCO):** the filter is not better than the best baseline or "
+            "has AUC < 0.7 at checkpoint(s) " + ", ".join(cps) + ": " + "; ".join(weak) +
+            ". Checkpoint 54 follows CAL01's second wind shift (steps 42-54); wind packets arrive "
+            "up to 12 steps late, so the filter likely propagates with the pre-shift wind. "
+            "Both BLIND scenarios also have a second shift before step 54 (BLIND01 48-54, "
+            "BLIND02 42-48): treat BLIND step-54 predictions as low-confidence.")
+
+
 def results_md(summary, scores, cont_all: dict, cleaning: dict, elapsed: float) -> str:
     lines = [MARK_A, "## THE BLACKOUT (twist): state estimation + 30/60-min forecast", "",
              "CAL01 scored leave-one-checkpoint-out (sensor model and calibrator never see the "
@@ -86,6 +109,7 @@ def results_md(summary, scores, cont_all: dict, cleaning: dict, elapsed: float) 
     for r in summary.itertuples():
         lines.append(f"| {r.target} | {r.model} | {r.brier:.4f} | {r.logloss:.4f} | "
                      f"{r.auc:.3f} |")
+    lines += ["", weak_checkpoints_md(scores)]
     lines += ["", "### CAL01 per checkpoint (filter, calibrated)", "",
               "| target | cutoff | Brier | log loss | AUC | positives |",
               "|---|---|---|---|---|---|"]

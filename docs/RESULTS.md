@@ -60,6 +60,8 @@ CAL01 scored leave-one-checkpoint-out (sensor model and calibrator never see the
 | p_new_affected_6 | baseline_a_latest_reading | 0.0817 | 0.3370 | 0.484 |
 | p_new_affected_6 | baseline_b_original_sim | 0.1151 | 0.9318 | 0.463 |
 
+**Weak checkpoints (CAL01 LOCO):** the filter is not better than the best baseline or has AUC < 0.7 at checkpoint(s) 54: 54: p_affected_now Brier 0.384 vs best baseline 0.366, AUC 0.87; 54: p_burning_now Brier 0.095 vs best baseline 0.114, AUC 0.63; 54: p_new_affected_3 Brier 0.057 vs best baseline 0.055, AUC 0.53; 54: p_new_affected_6 Brier 0.103 vs best baseline 0.100, AUC 0.56. Checkpoint 54 follows CAL01's second wind shift (steps 42-54); wind packets arrive up to 12 steps late, so the filter likely propagates with the pre-shift wind. Both BLIND scenarios also have a second shift before step 54 (BLIND01 48-54, BLIND02 42-48): treat BLIND step-54 predictions as low-confidence.
+
 ### CAL01 per checkpoint (filter, calibrated)
 
 | target | cutoff | Brier | log loss | AUC | positives |
