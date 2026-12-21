@@ -52,6 +52,12 @@ def main() -> None:
     if args.serve:
         import uvicorn
 
+        # Warm imports and the replay-summary cache now, so the first SITREP is fast.
+        try:
+            from fireline.api.context import CopilotContextStore
+            CopilotContextStore().get_summary()
+        except Exception as e:  # noqa: BLE001 - never block startup (e.g. no runs yet)
+            print(f"[api] warm-up skipped: {type(e).__name__}: {e}")
         uvicorn.run("fireline.api.app:app", host=args.host, port=args.port, reload=False)
     else:
         _smoke()
