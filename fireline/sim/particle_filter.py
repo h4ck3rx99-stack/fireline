@@ -308,7 +308,7 @@ class ParticleFilter:
                 ).reshape(-1)
                 p_ign = np.nan_to_num(p_ign, nan=0.0, posinf=1.0, neginf=0.0)
                 p_ign = np.clip(p_ign, 0.0, 1.0) * kernel_mult[p_idx]
-                p_ign = np.clip(p_ign, 0.0, 1.0)
+                p_ign = np.clip(p_ign, 0.0, 1.0 - 1e-6)
 
                 if log_surv is None:
                     log_surv = np.zeros(p_count * n2, dtype=np.float32)

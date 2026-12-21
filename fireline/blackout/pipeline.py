@@ -31,6 +31,23 @@ class Config:
     horizons: tuple[int, int] = (3, 6)
     pf_kwargs: dict[str, Any] = field(default_factory=dict)
     baseline_members: int = 48
+    burn_grid: tuple[float, ...] = (4.0, 6.0, 8.0, 10.0)   # burn_mean_steps candidates
+
+
+def _with_burn(cfg: Config, burn: float) -> Config:
+    return Config(cfg.n_particles, cfg.seed, cfg.horizons,
+                  {**cfg.pf_kwargs, "burn_mean_steps": burn}, cfg.baseline_members, cfg.burn_grid)
+
+
+def _total_brier(pred: dict, truth: dict, mask: np.ndarray) -> float:
+    return float(sum(s["brier"] for s in score.score_checkpoint(pred, truth, mask).values()))
+
+
+def choose_burn(raw_by_burn: dict[float, dict[int, dict]], truths: dict[int, dict],
+                cuts: list[int], mask: np.ndarray) -> float:
+    """Burn duration with the lowest raw Brier (sum over targets) on the given cutoffs only."""
+    return min(raw_by_burn, key=lambda b: np.mean([_total_brier(raw_by_burn[b][c], truths[c],
+                                                                mask) for c in cuts]))
 
 
 # ----------------------------------------------------------------------------- components
@@ -121,11 +138,17 @@ def run_calibration(data: BlackoutData, kernel, cfg: Config, log=print) -> dict[
     truths = {c: score.truth_grids(data.truth, c) for c in cuts}
     rows: list[dict[str, Any]] = []
     calibrated_preds: dict[int, dict[str, np.ndarray]] = {}
+    chosen_burn: dict[int, float] = {}
     for k in cuts:
         t0 = time.time()
         sensor_k = fit_sensor(data, exclude=(k,))
-        raw = {c: filter_predict(data, scen, c, kernel, sensor_k, cfg)[0] for c in cuts}
         others = [c for c in cuts if c != k]
+        raw_by_burn = {b: {c: filter_predict(data, scen, c, kernel, sensor_k,
+                                             _with_burn(cfg, b))[0] for c in cuts}
+                       for b in cfg.burn_grid}
+        burn_k = choose_burn(raw_by_burn, truths, others, mask)   # never looks at truth at k
+        raw = raw_by_burn[burn_k]
+        chosen_burn[k] = burn_k
         cal_k = _calibrate([raw[c] for c in others], [truths[c] for c in others], raw[k], mask)
         calibrated_preds[k] = cal_k
         a_params = baselines.fit_latest_reading(data, scen, others)
@@ -137,19 +160,25 @@ def run_calibration(data: BlackoutData, kernel, cfg: Config, log=print) -> dict[
                            ("baseline_b_original_sim", pred_b)):
             for t, s in score.score_checkpoint(pred, truths[k], mask).items():
                 rows.append({"model": name, "cutoff": k, "target": t, **s})
-        log(f"[blackout] CAL01 LOCO cutoff {k}: {time.time() - t0:.0f}s")
-    return {"scores": pd.DataFrame(rows), "preds": calibrated_preds}
+        log(f"[blackout] CAL01 LOCO cutoff {k}: burn_mean_steps={burn_k} "
+            f"({time.time() - t0:.0f}s)")
+    return {"scores": pd.DataFrame(rows), "preds": calibrated_preds, "burn": chosen_burn}
 
 
 # ----------------------------------------------------------------------------- BLIND
 def fit_blind_components(data: BlackoutData, kernel, cfg: Config) -> dict[str, Any]:
     """Sensor fitted on ALL CAL01 checkpoints + CAL01 raw predictions for the calibrator."""
     cal_cuts = cutoffs_for(data, "CAL01")
+    mask = data.terrain.burnable.astype(bool)
     sensor = fit_sensor(data, exclude=())
-    return {"sensor": sensor,
-            "cal_raw": [filter_predict(data, "CAL01", c, kernel, sensor, cfg)[0]
-                        for c in cal_cuts],
-            "cal_truth": [score.truth_grids(data.truth, c) for c in cal_cuts]}
+    truths = {c: score.truth_grids(data.truth, c) for c in cal_cuts}
+    raw_by_burn = {b: {c: filter_predict(data, "CAL01", c, kernel, sensor,
+                                         _with_burn(cfg, b))[0] for c in cal_cuts}
+                   for b in cfg.burn_grid}
+    burn = choose_burn(raw_by_burn, truths, cal_cuts, mask)
+    return {"sensor": sensor, "burn": burn, "cfg": _with_burn(cfg, burn),
+            "cal_raw": [raw_by_burn[burn][c] for c in cal_cuts],
+            "cal_truth": [truths[c] for c in cal_cuts]}
 
 
 def run_blind(data: BlackoutData, kernel, scenario: str, cfg: Config, comp: dict[str, Any],
@@ -158,7 +187,7 @@ def run_blind(data: BlackoutData, kernel, scenario: str, cfg: Config, comp: dict
     sensor, cal_raw, cal_truth = comp["sensor"], comp["cal_raw"], comp["cal_truth"]
     out = {}
     for c in cutoffs_for(data, scenario):
-        raw, post = filter_predict(data, scenario, c, kernel, sensor, cfg)
+        raw, post = filter_predict(data, scenario, c, kernel, sensor, comp["cfg"])
         out[c] = (_calibrate(cal_raw, cal_truth, raw, mask), post)
         log(f"[blackout] {scenario} cutoff {c} done")
     return out

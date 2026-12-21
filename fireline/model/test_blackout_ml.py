@@ -486,3 +486,26 @@ def test_real_data_integration():
     assert m1.reliability_ == m2.reliability_
     for s in SENSOR_SOURCES:
         np.testing.assert_allclose(m1.probs_[s], m2.probs_[s], rtol=0, atol=0)
+
+
+def test_fast_path_matches_fitted_model_on_raw_features():
+    """Regression: the fast path must apply raw-feature coefficients (scaler folded in)."""
+    import numpy as np
+    import pandas as pd
+    from fireline.model.blackout_ml import SpreadKernel
+    rng = np.random.default_rng(1)
+    n = 3000
+    df = pd.DataFrame({"fuel_density": rng.uniform(0.05, 1, n), "moisture": rng.uniform(0.05, 0.5, n),
+                       "slope_deg": rng.uniform(-30, 30, n),
+                       "wind_toward_target_ms": rng.uniform(-12, 12, n),
+                       "distance_m": rng.choice([100.0, 141.42], n), "scenario_id": rng.integers(0, 20, n)})
+    z = -1.1 + 3 * df.fuel_density - 5 * df.moisture + 0.12 * df.wind_toward_target_ms - 0.009 * df.distance_m
+    df["ignited_next_step"] = (rng.uniform(size=n) < 1 / (1 + np.exp(-z))).astype(int)
+    k = SpreadKernel().fit(df)
+    cols = ["fuel_density", "moisture", "slope_deg", "wind_toward_target_ms", "distance_m"]
+    fast = k.p_ignite(*[df[c].to_numpy() for c in cols])
+    if k.kind_ == "logistic":
+        ref = k.logistic_model_.predict_proba(df[cols].to_numpy())[:, 1]
+        if k.calibrator_ is None or k.calibrator_.get("kind", "identity") == "identity":
+            np.testing.assert_allclose(fast, ref, atol=1e-6)
+    assert 0.1 < fast.mean() < 0.5        # not collapsed to the 1e-6 floor

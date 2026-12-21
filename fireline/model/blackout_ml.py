@@ -263,8 +263,12 @@ class SpreadKernel:
         # ---- fast path parameters
         self._poly_ = False
         if winner == "logistic":
-            self._coef_ = np.asarray(self.logistic_model_[-1].coef_[0], dtype=float).copy()
-            self._intercept_ = float(self.logistic_model_[-1].intercept_[0])
+            # The pipeline is StandardScaler -> LogisticRegression: fold the scaler into the
+            # raw-feature coefficients (the fast path is applied to unscaled inputs).
+            scaler, lr = self.logistic_model_[0], self.logistic_model_[-1]
+            self._coef_ = np.asarray(lr.coef_[0] / scaler.scale_, dtype=float)
+            self._intercept_ = float(lr.intercept_[0]
+                                     - np.sum(lr.coef_[0] * scaler.mean_ / scaler.scale_))
             self.fast_path_ = "logistic"
         else:
             dist = self._distill_logistic(X, oof_gbm)
